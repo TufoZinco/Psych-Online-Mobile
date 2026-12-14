@@ -7,6 +7,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Baixar Psych Online 0.14.9
         run: git clone --depth 1 https://github.com/Snirozu/Funkin-Psych-Online.git game
+      - name: Cache da compilacao
+        uses: actions/cache@v4
+        with:
+          path: |
+            game/.haxelib
+            game/export/android/haxe
+            game/export/android/obj
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-v1-${{ github.run_id }}
+          restore-keys: |
+            android-v1-
       - name: Instalar Java 17
         uses: actions/setup-java@v4
         with:
