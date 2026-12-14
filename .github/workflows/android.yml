@@ -1,0 +1,9 @@
+name: Android
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: echo "preparar compilacao Psych Online mobile"
