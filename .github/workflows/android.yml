@@ -27,6 +27,7 @@ jobs:
           haxelib install hxvlc 2.3.0 --quiet
           haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
+          cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && cd ../../../..
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;21.4.7075529" > /dev/null
