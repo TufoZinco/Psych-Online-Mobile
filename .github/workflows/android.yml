@@ -5,5 +5,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        run: echo "preparar compilacao Psych Online mobile"
+      - name: Baixar Psych Online 0.14.9
+        run: git clone --depth 1 https://github.com/Snirozu/Funkin-Psych-Online.git game
+      - name: Instalar Haxe
+        uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: 4.3.4
+      - name: Dependencias
+        run: |
+          cd game
+          haxelib install hmm --quiet || true
+          haxelib run hmm install || true
+      - name: Compilar Android
+        run: |
+          cd game
+          haxelib run lime build android -final || haxelib run lime build android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PsychOnlineMobile
+          path: game/export/**/bin/*.apk
