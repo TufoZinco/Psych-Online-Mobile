@@ -1,4 +1,4 @@
-name: Android
+lname: Android
 on: [workflow_dispatch]
 jobs:
   build:
@@ -7,6 +7,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Baixar Psych Online 0.14.9
         run: git clone --depth 1 https://github.com/Snirozu/Funkin-Psych-Online.git game
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Instalar Haxe
         uses: krdlab/setup-haxe@v1
         with:
@@ -16,14 +21,25 @@ jobs:
           cd game
           haxelib install hmm --quiet
           haxelib run hmm install
-          haxelib install flixel-addons 3.2.2 --quiet || true
-          haxelib install colyseus 0.17.13 --quiet || true
-          haxelib install colyseus-websocket 1.0.15 --quiet || true
+          haxelib install flixel-addons 3.2.2 --quiet
+          haxelib install colyseus 0.17.13 --quiet
+          haxelib install grig.midi 0.0.12 --quiet
+          haxelib install hxvlc 2.3.0 --quiet
+          haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
+      - name: Configurar Android
+        run: |
+          export ANDROID_NDK_ROOT=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT" >> $GITHUB_ENV
+          haxelib run lime config ANDROID_SDK $ANDROID_HOME
+          haxelib run lime config ANDROID_NDK $ANDROID_NDK_ROOT
+          haxelib run lime config JAVA_HOME $JAVA_HOME
+          haxelib run lime config ANDROID_SETUP true
       - name: Compilar Android
         run: |
           cd game
-          haxelib run lime build android -final || haxelib run lime build android
+          haxelib run lime build android -final
       - uses: actions/upload-artifact@v4
         with:
           name: PsychOnlineMobile
           path: game/export/**/bin/*.apk
+          if-no-files-found: error
