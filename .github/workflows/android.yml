@@ -14,8 +14,9 @@ jobs:
       - name: Dependencias
         run: |
           cd game
-          haxelib install hmm --quiet || true
-          haxelib run hmm install || true
+          haxelib install hmm --quiet
+          haxelib run hmm install
+          haxelib install flixel-addons 3.2.2 --quiet || true
       - name: Compilar Android
         run: |
           cd game
