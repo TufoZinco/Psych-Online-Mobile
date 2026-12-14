@@ -50,6 +50,15 @@ jobs:
           haxelib run lime config ANDROID_NDK $ANDROID_NDK_ROOT
           haxelib run lime config JAVA_HOME $JAVA_HOME
           haxelib run lime config ANDROID_SETUP true
+      - name: Memoria do empacotamento
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" > ~/.gradle/gradle.properties
+          for f in $(find game/.haxelib/lime -path "*templates/android/template/gradle.properties"); do
+            sed -i '/^org.gradle.jvmargs=/d' "$f"
+            echo "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> "$f"
+            echo "== $f"; cat "$f"
+          done
       - name: Compilar Android
         run: |
           cd game
