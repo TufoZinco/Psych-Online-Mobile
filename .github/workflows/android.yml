@@ -18,9 +18,9 @@ jobs:
             game/export/release/android/obj
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-v2-${{ github.run_id }}
+          key: android-v3-${{ github.run_id }}
           restore-keys: |
-            android-v2-
+            android-v3-
       - name: Instalar Java 17
         uses: actions/setup-java@v4
         with:
