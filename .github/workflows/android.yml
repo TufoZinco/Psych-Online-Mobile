@@ -34,8 +34,12 @@ jobs:
         run: |
           cd game
           sed -i 's/version="4.3.2" name="hxcpp"/version="git" name="hxcpp"/' Project.xml
+          sed -i 's/version="8.1.3" name="lime"/version="8.2.3" name="lime"/' Project.xml
+          sed -i 's/version="9.3.3" name="openfl"/version="9.4.2" name="openfl"/' Project.xml
           haxelib install hmm --quiet
           haxelib run hmm install
+          haxelib install lime 8.2.3 --quiet
+          haxelib install openfl 9.4.2 --quiet
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -74,4 +78,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk2 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk3 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
