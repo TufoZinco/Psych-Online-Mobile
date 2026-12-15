@@ -11,7 +11,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            game/.haxelib
+            
             game/export/android/haxe
             game/export/android/obj
             ~/.gradle/caches
