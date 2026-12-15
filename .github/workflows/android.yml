@@ -48,7 +48,8 @@ jobs:
           python3 -c "s=open('Project.xml').read();t=chr(60)+'haxelib name='+chr(34)+'grig.pitch'+chr(34)+'/'+chr(62)+chr(60)+'haxelib name='+chr(34)+'tink_url'+chr(34)+'/'+chr(62);s=s.replace('name='+chr(34)+'grig.midi'+chr(34)+'/'+chr(62),'name='+chr(34)+'grig.midi'+chr(34)+'/'+chr(62)+t);open('Project.xml','w').write(s)"
           haxelib install tink_stringly 0.6.0 --quiet
           haxelib install tink_http 0.11.0 --quiet
-          python3 -c "s=open('Project.xml').read();t=chr(60)+'haxelib name='+chr(34)+'tink_stringly'+chr(34)+'/'+chr(62)+chr(60)+'haxelib name='+chr(34)+'tink_http'+chr(34)+'/'+chr(62);s=s.replace('name='+chr(34)+'tink_url'+chr(34)+'/'+chr(62),'name='+chr(34)+'tink_url'+chr(34)+'/'+chr(62)+t);open('Project.xml','w').write(s)"
+          haxelib install tink_io 0.10.0 --quiet
+          python3 -c "s=open('Project.xml').read();t=chr(60)+'haxelib name='+chr(34)+'tink_stringly'+chr(34)+'/'+chr(62)+chr(60)+'haxelib name='+chr(34)+'tink_http'+chr(34)+'/'+chr(62)+chr(60)+'haxelib name='+chr(34)+'tink_io'+chr(34)+'/'+chr(62);s=s.replace('name='+chr(34)+'tink_url'+chr(34)+'/'+chr(62),'name='+chr(34)+'tink_url'+chr(34)+'/'+chr(62)+t);open('Project.xml','w').write(s)"
           haxelib install hxvlc 2.3.0 --quiet
           haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
