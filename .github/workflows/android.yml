@@ -43,6 +43,8 @@ jobs:
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
+          haxelib install grig.pitch 0.0.3 --quiet
+          haxelib install tink_url 0.5.0 --quiet
           haxelib install hxvlc 2.3.0 --quiet
           haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
