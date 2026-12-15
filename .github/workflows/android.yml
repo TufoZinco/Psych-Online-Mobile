@@ -36,7 +36,7 @@ jobs:
           sed -i 's/version="4.3.2" name="hxcpp"/version="git" name="hxcpp"/' Project.xml
           python3 -c "s=open('Project.xml').read();t=chr(60)+'config:android target-sdk-version='+chr(34)+'34'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.INTERNET'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.ACCESS_NETWORK_STATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.VIBRATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WAKE_LOCK'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WRITE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.MANAGE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62);s=s.replace(chr(60)+'/project'+chr(62),t+chr(60)+'/project'+chr(62));open('Project.xml','w').write(s)"
           sed -i 's/lime\.system\.System\.applicationDirectory/lime.system.System.applicationStorageDirectory/g' source/Main.hx source/openfl/display/FPS.hx
-          sed -i 's|openfl\.filesystem\.File\.applicationDirectory\.nativePath + "/downloads/"|lime.system.System.applicationStorageDirectory + "downloads/"|g' source/online/mods/ModDownloader.hx
+          sed -i 's|openfl\.filesystem\.File\.applicationDirectory\.nativePath + "/downloads/"|"downloads/"|g' source/online/mods/ModDownloader.hx
           grep -R -n "applicationStorageDirectory" source/Main.hx source/openfl/display/FPS.hx source/online/mods/ModDownloader.hx
           sed -i 's/if (ClientPrefs.data.checkForUpdates)/if (false)/' source/Main.hx
           grep -n "if (false)" source/Main.hx
@@ -44,6 +44,8 @@ jobs:
           grep -n "FileSystem.exists" source/online/gui/sidebar/SideUI.hx
           python3 -c "p='source/Main.hx';s=open(p).read();a='var alertSprite';b='try { for (dir in ['+chr(39)+'mods'+chr(39)+', '+chr(39)+'assets'+chr(39)+', '+chr(39)+'assets/images'+chr(39)+', '+chr(39)+'assets/images/sidebar'+chr(39)+', '+chr(39)+'downloads'+chr(39)+']) if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {} var alertSprite';assert s.count(a)==1, 'Main pattern not found';open(p,'w').write(s.replace(a,b));print('external folders ok')"
           grep -n "createDirectory(dir)" source/Main.hx
+          python3 -c "p='source/Main.hx';s=open(p).read();n=s.count('lime.system.System.applicationStorageDirectory');assert n==4,n;s=s.replace('lime.system.System.applicationStorageDirectory','gameDir');a='if (Path.normalize(Sys.getCwd())';q=chr(39);b='var gameDir = lime.system.System.applicationStorageDirectory; try { var ext = '+q+'/storage/emulated/0/.PsychOnline'+q+'; if (!FileSystem.exists(ext)) FileSystem.createDirectory(ext); var probe = ext + '+q+'/.write-test'+q+'; File.saveContent(probe, '+q+'ok'+q+'); FileSystem.deleteFile(probe); gameDir = ext; } catch (e:Dynamic) {} '+a;assert s.count(a)==2;open(p,'w').write(s.replace(a,b,1));print('external PsychOnline ok')"
+          grep -n ".PsychOnline" source/Main.hx
           haxelib install hmm --quiet
           haxelib run hmm install
           haxelib install flixel-addons 3.2.2 --quiet
@@ -89,4 +91,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk10 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk11 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
