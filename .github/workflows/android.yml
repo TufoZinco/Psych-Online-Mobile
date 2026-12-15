@@ -35,6 +35,9 @@ jobs:
           cd game
           sed -i 's/version="4.3.2" name="hxcpp"/version="git" name="hxcpp"/' Project.xml
           python3 -c "s=open('Project.xml').read();t=chr(60)+'config:android target-sdk-version='+chr(34)+'34'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.INTERNET'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.ACCESS_NETWORK_STATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.VIBRATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WAKE_LOCK'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WRITE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.MANAGE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62);s=s.replace(chr(60)+'/project'+chr(62),t+chr(60)+'/project'+chr(62));open('Project.xml','w').write(s)"
+          sed -i 's/lime\.system\.System\.applicationDirectory/lime.system.System.applicationStorageDirectory/g' source/Main.hx source/openfl/display/FPS.hx
+          sed -i 's|openfl\.filesystem\.File\.applicationDirectory\.nativePath + "/downloads/"|lime.system.System.applicationStorageDirectory + "downloads/"|g' source/online/mods/ModDownloader.hx
+          grep -R -n "applicationStorageDirectory" source/Main.hx source/openfl/display/FPS.hx source/online/mods/ModDownloader.hx
           haxelib install hmm --quiet
           haxelib run hmm install
           haxelib install flixel-addons 3.2.2 --quiet
@@ -80,4 +83,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk6 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk7 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
