@@ -40,6 +40,8 @@ jobs:
           grep -R -n "applicationStorageDirectory" source/Main.hx source/openfl/display/FPS.hx source/online/mods/ModDownloader.hx
           sed -i 's/if (ClientPrefs.data.checkForUpdates)/if (false)/' source/Main.hx
           grep -n "if (false)" source/Main.hx
+          python3 -c "p='source/online/gui/sidebar/SideUI.hx';s=open(p).read();o=chr(39)+'assets/images/sidebar'+chr(39);a='FileSystem.readDirectory('+o+')';b='(FileSystem.exists('+o+') ? FileSystem.readDirectory('+o+') : [])';assert s.count(a)==1, 'SideUI pattern not found';open(p,'w').write(s.replace(a,b));print('SideUI guard ok')"
+          grep -n "FileSystem.exists" source/online/gui/sidebar/SideUI.hx
           haxelib install hmm --quiet
           haxelib run hmm install
           haxelib install flixel-addons 3.2.2 --quiet
@@ -85,4 +87,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk8 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk9 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
