@@ -48,6 +48,8 @@ jobs:
           grep -n ".PsychOnline" source/Main.hx
           haxelib install hmm --quiet
           haxelib run hmm install
+          python3 -c "import glob,re;fs=glob.glob('.haxelib/lime/**/GameActivity.java',recursive=True);fs=[x for x in fs if 'templates' in x] or fs;assert len(fs)>=1,fs;f=fs[0];s=open(f).read();q=chr(34);code=' try { boolean ok = true; if (android.os.Build.VERSION.SDK_INT >= 30) { ok = (Boolean) android.os.Environment.class.getMethod('+q+'isExternalStorageManager'+q+').invoke(null); } if (!ok) { android.content.Intent i = new android.content.Intent('+q+'android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION'+q+'); i.setData(android.net.Uri.parse('+q+'package:'+q+' + getPackageName())); startActivity(i); } } catch (Exception e) {}';s2,n=re.subn(r'super\\.onCreate\\s*\\([^;]*;',lambda m:m.group(0)+code,s,count=1);assert n==1,n;open(f,'w').write(s2);print('all files prompt ok',f)"
+          grep -R -n "MANAGE_APP_ALL_FILES" .haxelib/lime --include=GameActivity.java | head -3
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -91,4 +93,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk11 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk12 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
