@@ -31,6 +31,7 @@ jobs:
       - name: Dependencias
         run: |
           cd game
+          sed -i 's/version="4.3.2" name="hxcpp"/version="git" name="hxcpp"/' Project.xml
           haxelib install hmm --quiet
           haxelib run hmm install
           haxelib install flixel-addons 3.2.2 --quiet
