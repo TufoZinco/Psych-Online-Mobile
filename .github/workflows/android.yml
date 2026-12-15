@@ -38,6 +38,8 @@ jobs:
           sed -i 's/lime\.system\.System\.applicationDirectory/lime.system.System.applicationStorageDirectory/g' source/Main.hx source/openfl/display/FPS.hx
           sed -i 's|openfl\.filesystem\.File\.applicationDirectory\.nativePath + "/downloads/"|lime.system.System.applicationStorageDirectory + "downloads/"|g' source/online/mods/ModDownloader.hx
           grep -R -n "applicationStorageDirectory" source/Main.hx source/openfl/display/FPS.hx source/online/mods/ModDownloader.hx
+          sed -i 's/if (ClientPrefs.data.checkForUpdates)/if (false)/' source/Main.hx
+          grep -n "if (false)" source/Main.hx
           haxelib install hmm --quiet
           haxelib run hmm install
           haxelib install flixel-addons 3.2.2 --quiet
@@ -83,4 +85,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk7 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk8 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
