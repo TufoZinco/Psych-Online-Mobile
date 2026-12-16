@@ -1418,6 +1418,130 @@ jobs:
           print('v26 patches ok')
           PY
           grep -n "sprite faltando\|login carregado\|getModDirectories" source/backend/Paths.hx source/online/network/Auth.hx | head -8
+          python3 <<'PY'
+          # v27 (teste v26): voltou a crashar. Na v25 o mod ABRIA vazio
+          # (chart lido, sem sprite/cenario/musica do mod, musica do menu
+          # tocando): json do mod carrega por File.getContent relativo ao
+          # cwd (.PsychOnline), mas imagem/som do mod iam por
+          # BitmapData.fromFile/Sound.fromFile relativo, que no Android nao
+          # resolve pelo cwd - volta nulo e o palco fica preto. A v26 tentou
+          # caminho absoluto (Sys.getCwd() + file) SEM try/catch em
+          # Paths.image: se o fromFile absoluto derruba nativo no Android,
+          # fecha o app - regressao provavel. A v27 reverte o absoluto e
+          # le a midia do mod por BYTES (File.getBytes +
+          # BitmapData.fromBytes, caminho ja provado na fonte em
+          # OnlineMods iconGrid; som via AudioBuffer.fromBytes +
+          # Sound.fromAudioBuffer, provado em AudioUtil), tudo em
+          # try/catch com rastro por arquivo: asset faltando/quebrado
+          # vira sprite faltando, nunca fecha o app. Busca em todos os
+          # mods (v26) fica, mas dentro de try/catch. Personagem/stage
+          # com json quebrado caem pro fallback (BF/null) em vez de
+          # excecao. Login: fallback de caminho tambem em try/catch.
+          # Pular .lua por padrao (ganho da v25) continua intacto.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v27 ok', path)
+
+          patch('source/backend/Paths.hx', [
+              # imagem do mod por bytes, com rastro e sem derrubar
+              ("\t\telse if (FileSystem.exists(file))\n\t\t\tbitmap = BitmapData.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);",
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry {\n"
+               "\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok: ' + file);\n"
+               "\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\tbitmap = null;\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
+               "\t\t\t}\n"
+               "\t\t}"),
+              # imagem assincrona do mod por bytes, idem
+              ("\t\telse if (FileSystem.exists(file))\n\t\t\treturn BitmapData.loadFromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);",
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry {\n"
+               "\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok (async): ' + file);\n"
+               "\t\t\t\treturn Future.withValue(bmp);\n"
+               "\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
+               "\t\t\t\treturn null;\n"
+               "\t\t\t}\n"
+               "\t\t}"),
+              # som/musica do mod por bytes (Inst/Voices inclusive)
+              ("currentTrackedSounds.set(file, Sound.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file));",
+               "var buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
+               "\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('som mod ok: ' + file);"),
+              # atlas sem imagem nao pode derrubar (fromSparrow com null)
+              ("\t\tvar frames = FlxAtlasFrames.fromSparrow((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));",
+               "\t\tvar imgForAtlas = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
+               "\t\tif (imgForAtlas == null) { mobile.MobileDiag.mark('atlas sem imagem: ' + key); return null; }\n"
+               "\t\tvar frames = FlxAtlasFrames.fromSparrow(imgForAtlas, (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));"),
+              ("\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));",
+               "\t\tvar imgForPacker = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
+               "\t\tif (imgForPacker == null) { mobile.MobileDiag.mark('packer sem imagem: ' + key); return null; }\n"
+               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker(imgForPacker, (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));"),
+              # busca em todos os mods (v26) dentro de try/catch: listar
+              # pasta nunca pode fechar o app
+              ("\t\t// v26: ultimo recurso antes de desistir - variante assets/",
+               "\t\ttry {\n"
+               "\t\t// v26: ultimo recurso antes de desistir - variante assets/"),
+              ("\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n\t\t}\n\t\treturn 'mods/' + key;",
+               "\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n"
+               "\t\t}\n"
+               "\t\t} catch (e:Dynamic) {\n"
+               "\t\t\tmobile.MobileDiag.mark('modFolders ERRO: ' + key + ' ' + e);\n"
+               "\t\t}\n"
+               "\t\treturn 'mods/' + key;"),
+          ])
+
+          # Personagem: json do mod quebrado/ilegivel cai pro BF, com rastro
+          patch('source/objects/Character.hx', [
+              ("\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n\t\t#else\n\t\tvar rawJson = Assets.getText(path);\n\t\t#end\n\n\t\treturn cast Json.parse(rawJson);",
+               "\t\tmobile.MobileDiag.mark('personagem json: ' + character + ' em ' + path);\n"
+               "\t\ttry {\n"
+               "\t\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n"
+               "\t\t\treturn cast Json.parse(rawJson);\n"
+               "\t\t} catch (e:Dynamic) {\n"
+               "\t\t\tmobile.MobileDiag.mark('personagem json ERRO: ' + character + ' ' + path + ' ' + e);\n"
+               "\t\t\tif (instance != null) instance.loadFailed = true;\n"
+               "\t\t\tif (nullOnFail) return null;\n"
+               "\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
+               "\t\t\treturn cast Json.parse(Assets.getText(bfPath));\n"
+               "\t\t}"),
+          ])
+
+          # Stage: json quebrado vira stage nulo (cenario padrao), sem fechar
+          patch('source/backend/StageData.hx', [
+              ("\t\treturn cast Json.parse(rawJson);\n\t}",
+               "\t\tmobile.MobileDiag.mark('stage json: ' + stage);\n"
+               "\t\ttry {\n"
+               "\t\t\treturn cast Json.parse(rawJson);\n"
+               "\t\t} catch (e:Dynamic) {\n"
+               "\t\t\tmobile.MobileDiag.mark('stage json ERRO: ' + stage + ' ' + e);\n"
+               "\t\t\treturn null;\n"
+               "\t\t}\n"
+               "\t}"),
+          ])
+
+          # Login: nenhum caminho de fallback pode derrubar na abertura
+          patch('source/online/network/Auth.hx', [
+              ("\t\tif (!FileSystem.exists(savePath) && FileSystem.exists(lime.system.System.applicationStorageDirectory + 'peo_auth.json'))\n\t\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "\t\ttry {\n"
+               "\t\t\tvar oldPath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';\n"
+               "\t\t\tif (!FileSystem.exists(savePath) && oldPath.length > 14 && FileSystem.exists(oldPath))\n"
+               "\t\t\t\tsavePath = oldPath;\n"
+               "\t\t} catch (e:Dynamic) {}"),
+              ("try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); }",
+               "try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { try { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); } catch (e2:Dynamic) { mobile.MobileDiag.mark('login salvar ERRO: ' + e2); } }"),
+          ])
+          print('v27 patches ok')
+          PY
+          grep -n "imagem mod ok\|som mod ok\|modFolders ERRO\|personagem json" source/backend/Paths.hx source/objects/Character.hx | head -8
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1461,4 +1585,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk23 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk24 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
