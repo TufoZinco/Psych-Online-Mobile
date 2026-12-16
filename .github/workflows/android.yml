@@ -13,7 +13,6 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            
             game/export/release/android/haxe
             game/export/release/android/obj
             ~/.gradle/caches
@@ -34,30 +33,791 @@ jobs:
         run: |
           cd game
           sed -i 's/version="4.3.2" name="hxcpp"/version="git" name="hxcpp"/' Project.xml
-          python3 -c "s=open('Project.xml').read();t=chr(60)+'config:android target-sdk-version='+chr(34)+'34'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.INTERNET'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.ACCESS_NETWORK_STATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.VIBRATE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WAKE_LOCK'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.WRITE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.MANAGE_EXTERNAL_STORAGE'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_MEDIA_AUDIO'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_MEDIA_IMAGES'+chr(34)+' /'+chr(62)+chr(60)+'android permission='+chr(34)+'android.permission.READ_MEDIA_VIDEO'+chr(34)+' /'+chr(62);s=s.replace(chr(60)+'/project'+chr(62),t+chr(60)+'/project'+chr(62));open('Project.xml','w').write(s)"
+          python3 <<'PY'
+
+          # Android: target 34 e TODAS as permissoes declaradas juntas
+          # (declarar so algumas faz as padrao sumirem do manifesto final).
+          s = open('Project.xml').read()
+          perms = ['INTERNET', 'ACCESS_NETWORK_STATE', 'VIBRATE', 'WAKE_LOCK',
+                   'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE',
+                   'MANAGE_EXTERNAL_STORAGE', 'READ_MEDIA_AUDIO',
+                   'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO']
+          tags = '<config:android target-sdk-version="34" />'
+          for p in perms:
+              tags += '<android permission="android.permission.%s" />' % p
+          assert s.count('</project>') == 1
+          open('Project.xml', 'w').write(s.replace('</project>', tags + '</project>'))
+          print('Project.xml permissoes ok')
+          PY
           sed -i 's/lime\.system\.System\.applicationDirectory/lime.system.System.applicationStorageDirectory/g' source/Main.hx source/openfl/display/FPS.hx
           sed -i 's|openfl\.filesystem\.File\.applicationDirectory\.nativePath + "/downloads/"|"downloads/"|g' source/online/mods/ModDownloader.hx
           grep -R -n "applicationStorageDirectory" source/Main.hx source/openfl/display/FPS.hx source/online/mods/ModDownloader.hx
           sed -i 's/if (ClientPrefs.data.checkForUpdates)/if (false)/' source/Main.hx
           grep -n "if (false)" source/Main.hx
-          python3 -c "p='source/online/gui/sidebar/SideUI.hx';s=open(p).read();o=chr(39)+'assets/images/sidebar'+chr(39);a='FileSystem.readDirectory('+o+')';b='(FileSystem.exists('+o+') ? FileSystem.readDirectory('+o+') : [])';assert s.count(a)==1, 'SideUI pattern not found';open(p,'w').write(s.replace(a,b));print('SideUI guard ok')"
+          python3 <<'PY'
+
+          # SideUI lia uma pasta que pode nao existir no Android e fechava o jogo.
+          p = 'source/online/gui/sidebar/SideUI.hx'
+          s = open(p).read()
+          old = "FileSystem.readDirectory('assets/images/sidebar')"
+          new = "(FileSystem.exists('assets/images/sidebar') ? FileSystem.readDirectory('assets/images/sidebar') : [])"
+          assert s.count(old) == 1, s.count(old)
+          open(p, 'w').write(s.replace(old, new))
+          print('SideUI guard ok')
+          PY
           grep -n "FileSystem.exists" source/online/gui/sidebar/SideUI.hx
-          python3 -c "import base64;exec(base64.b64decode('CiMgUGFzdGFzIGluZGVwZW5kZW50ZXMgKyBtb2JpbGUtZGlhZy50eHQ6IG1vc3RyYSBjd2QgZSBvIHF1ZSBvIGpvZ28KIyBlbnhlcmdhIGVtIG1vZHMvLCBwcmEgbWF0YXIgYSBkdXZpZGEgZGUgb25kZSBvcyBtb2RzIHRlbSBxdWUgZmljYXIuCmRlZiBwYXRjaChwYXRoLCBwYWlycyk6CiAgICBzID0gb3BlbihwYXRoKS5yZWFkKCkKICAgIGZvciBvbGQsIG5ldyBpbiBwYWlyczoKICAgICAgICBhc3NlcnQgcy5jb3VudChvbGQpID09IDEsIChwYXRoLCBvbGRbOjcwXSwgcy5jb3VudChvbGQpKQogICAgICAgIHMgPSBzLnJlcGxhY2Uob2xkLCBuZXcpCiAgICBvcGVuKHBhdGgsICd3Jykud3JpdGUocykKICAgIHByaW50KCdkaWFnIG9rJywgcGF0aCkKCm5ldyA9ICgidHJ5IHsgZm9yIChkaXIgaW4gWydtb2RzJywnYXNzZXRzJywnYXNzZXRzL2ltYWdlcycsJ2Fzc2V0cy9pbWFnZXMvc2lkZWJhcicsJ2Rvd25sb2FkcycsJ2NyYXNoJ10pICIKICAgICAgICJ0cnkgeyBpZiAoIUZpbGVTeXN0ZW0uZXhpc3RzKGRpcikpIEZpbGVTeXN0ZW0uY3JlYXRlRGlyZWN0b3J5KGRpcik7IH0gY2F0Y2ggKGU6RHluYW1pYykge30gIgogICAgICAgImZvciAoZGlyIGluIFsnL3N0b3JhZ2UvZW11bGF0ZWQvMC8uUHN5Y2hPbmxpbmUnLCcvc3RvcmFnZS9lbXVsYXRlZC8wLy5Qc3ljaE9ubGluZS9tb2RzJywnL3N0b3JhZ2UvZW11bGF0ZWQvMC8uUHN5Y2hPbmxpbmUvY3Jhc2gnXSkgIgogICAgICAgInRyeSB7IGlmICghRmlsZVN5c3RlbS5leGlzdHMoZGlyKSkgRmlsZVN5c3RlbS5jcmVhdGVEaXJlY3RvcnkoZGlyKTsgfSBjYXRjaCAoZTpEeW5hbWljKSB7fSAiCiAgICAgICAidmFyIGRpYWcgPSAnY3dkPScgKyBTeXMuZ2V0Q3dkKCkgKyAnXFxubW9kcz0nICsgKEZpbGVTeXN0ZW0uZXhpc3RzKCdtb2RzJykgPyBGaWxlU3lzdGVtLnJlYWREaXJlY3RvcnkoJ21vZHMnKS5qb2luKCcsJykgOiAnU0VNIFBBU1RBJykgKyAnXFxuJzsgIgogICAgICAgInRyeSB7IEZpbGUuc2F2ZUNvbnRlbnQoJ21vYmlsZS1kaWFnLnR4dCcsIGRpYWcpOyB9IGNhdGNoIChlOkR5bmFtaWMpIHt9ICIKICAgICAgICJ0cnkgeyBGaWxlLnNhdmVDb250ZW50KCcvc3RvcmFnZS9lbXVsYXRlZC8wLy5Qc3ljaE9ubGluZS9tb2JpbGUtZGlhZy50eHQnLCBkaWFnKTsgfSBjYXRjaCAoZTpEeW5hbWljKSB7fSAiCiAgICAgICAifSBjYXRjaCAoZTpEeW5hbWljKSB7fSB2YXIgYWxlcnRTcHJpdGUiKQpwYXRjaCgnc291cmNlL01haW4uaHgnLCBbKCJ2YXIgYWxlcnRTcHJpdGUiLCBuZXcpXSkK'))"
+          python3 <<'PY'
+          # Pastas independentes + mobile-diag.txt: mostra cwd e o que o jogo
+          # enxerga em mods/, pra matar a duvida de onde os mods tem que ficar.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('diag ok', path)
+
+          new = ("try { for (dir in ['mods','assets','assets/images','assets/images/sidebar','downloads','crash']) "
+                 "try { if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {} "
+                 "for (dir in ['/storage/emulated/0/.PsychOnline','/storage/emulated/0/.PsychOnline/mods','/storage/emulated/0/.PsychOnline/crash']) "
+                 "try { if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {} "
+                 "var diag = 'cwd=' + Sys.getCwd() + '\\nmods=' + (FileSystem.exists('mods') ? FileSystem.readDirectory('mods').join(',') : 'SEM PASTA') + '\\n'; "
+                 "try { File.saveContent('mobile-diag.txt', diag); } catch (e:Dynamic) {} "
+                 "try { File.saveContent('/storage/emulated/0/.PsychOnline/mobile-diag.txt', diag); } catch (e:Dynamic) {} "
+                 "} catch (e:Dynamic) {} var alertSprite")
+          patch('source/Main.hx', [("var alertSprite", new)])
+          PY
           grep -n "createDirectory(dir)" source/Main.hx
-          python3 -c "p='source/Main.hx';s=open(p).read();n=s.count('lime.system.System.applicationStorageDirectory');assert n==4,n;s=s.replace('lime.system.System.applicationStorageDirectory','gameDir');a='if (Path.normalize(Sys.getCwd())';q=chr(39);b='var gameDir = lime.system.System.applicationStorageDirectory; try { var ext = '+q+'/storage/emulated/0/.PsychOnline'+q+'; if (!FileSystem.exists(ext)) FileSystem.createDirectory(ext); var probe = ext + '+q+'/.write-test'+q+'; File.saveContent(probe, '+q+'ok'+q+'); FileSystem.deleteFile(probe); gameDir = ext; } catch (e:Dynamic) {} '+a;assert s.count(a)==2;open(p,'w').write(s.replace(a,b,1));print('external PsychOnline ok')"
+          python3 <<'PY'
+
+          # Pasta do jogo em /storage/emulated/0/.PsychOnline quando da pra
+          # escrever la (mods visiveis no celular); senao, pasta interna.
+          p = 'source/Main.hx'
+          s = open(p).read()
+          n = s.count('lime.system.System.applicationStorageDirectory')
+          assert n == 4, n
+          s = s.replace('lime.system.System.applicationStorageDirectory', 'gameDir')
+          anchor = 'if (Path.normalize(Sys.getCwd())'
+          assert s.count(anchor) == 2, s.count(anchor)
+          setup = (
+              "var gameDir = lime.system.System.applicationStorageDirectory; "
+              "try { var ext = '/storage/emulated/0/.PsychOnline'; "
+              "if (!FileSystem.exists(ext)) FileSystem.createDirectory(ext); "
+              "var probe = ext + '/.write-test'; "
+              "File.saveContent(probe, 'ok'); FileSystem.deleteFile(probe); "
+              "gameDir = ext; } catch (e:Dynamic) {} "
+          )
+          open(p, 'w').write(s.replace(anchor, setup + anchor, 1))
+          print('external PsychOnline ok')
+          PY
           grep -n ".PsychOnline" source/Main.hx
           haxelib install hmm --quiet
           haxelib run hmm install
-          python3 -c "import base64;exec(base64.b64decode('CiMgUGVybWlzc2FvIGRlbnRybyBkbyBhcHA6IHByaW1laXJvIGFjZXNzbyBhIHRvZG9zIG9zIGFycXVpdm9zCiMgKGUgbyBxdWUgbGliZXJhIC5Qc3ljaE9ubGluZS9tb2RzKSwgbWlkaWEgc28gc2UgYXF1aWxvIGphIGVzdGl2ZXIgb2suCmltcG9ydCBnbG9iLCByZQpmcyA9IGdsb2IuZ2xvYignLmhheGVsaWIvbGltZS8qKi9HYW1lQWN0aXZpdHkuamF2YScsIHJlY3Vyc2l2ZT1UcnVlKQpmcyA9IFt4IGZvciB4IGluIGZzIGlmICd0ZW1wbGF0ZXMnIGluIHhdIG9yIGZzCmFzc2VydCBsZW4oZnMpID49IDEsIGZzCmYgPSBmc1swXQpzID0gb3BlbihmKS5yZWFkKCkKY29kZSA9ICgnIHRyeSB7IGJvb2xlYW4gb2sgPSB0cnVlOycKICAgICAgICAnIGlmIChhbmRyb2lkLm9zLkJ1aWxkLlZFUlNJT04uU0RLX0lOVCA+PSAzMCkgeyBvayA9IChCb29sZWFuKSBhbmRyb2lkLm9zLkVudmlyb25tZW50LmNsYXNzLmdldE1ldGhvZCgiaXNFeHRlcm5hbFN0b3JhZ2VNYW5hZ2VyIikuaW52b2tlKG51bGwpOyB9JwogICAgICAgICcgaWYgKCFvaykgeyBhbmRyb2lkLmNvbnRlbnQuSW50ZW50IGkgPSBuZXcgYW5kcm9pZC5jb250ZW50LkludGVudCgiYW5kcm9pZC5zZXR0aW5ncy5NQU5BR0VfQVBQX0FMTF9GSUxFU19BQ0NFU1NfUEVSTUlTU0lPTiIpOycKICAgICAgICAnIGkuc2V0RGF0YShhbmRyb2lkLm5ldC5VcmkucGFyc2UoInBhY2thZ2U6IiArIGdldFBhY2thZ2VOYW1lKCkpKTsgc3RhcnRBY3Rpdml0eShpKTsgfScKICAgICAgICAnIGVsc2UgaWYgKGFuZHJvaWQub3MuQnVpbGQuVkVSU0lPTi5TREtfSU5UID49IDMzKSB7IFN0cmluZ1tdIHBlcm1zID0gbmV3IFN0cmluZ1tdIHsiYW5kcm9pZC5wZXJtaXNzaW9uLlJFQURfTUVESUFfQVVESU8iLCJhbmRyb2lkLnBlcm1pc3Npb24uUkVBRF9NRURJQV9JTUFHRVMiLCJhbmRyb2lkLnBlcm1pc3Npb24uUkVBRF9NRURJQV9WSURFTyJ9OycKICAgICAgICAnIGJvb2xlYW4gbWVkaWFPayA9IHRydWU7IGZvciAoU3RyaW5nIHAgOiBwZXJtcykgeyBpZiAoY2hlY2tTZWxmUGVybWlzc2lvbihwKSAhPSAwKSB7IG1lZGlhT2sgPSBmYWxzZTsgfSB9JwogICAgICAgICcgaWYgKCFtZWRpYU9rKSB7IHJlcXVlc3RQZXJtaXNzaW9ucyhwZXJtcywgNDIxMyk7IH0gfScKICAgICAgICAnIH0gY2F0Y2ggKEV4Y2VwdGlvbiBlKSB7fScpCnMyLCBuID0gcmUuc3VibihyJ3N1cGVyXC5vbkNyZWF0ZVxzKlwoW147XSo7JywgbGFtYmRhIG06IG0uZ3JvdXAoMCkgKyBjb2RlLCBzLCBjb3VudD0xKQphc3NlcnQgbiA9PSAxLCBuCm9wZW4oZiwgJ3cnKS53cml0ZShzMikKcHJpbnQoJ3Blcm1pc3NvZXMgbm8gYXBwIG9rJywgZikK'))"
+          python3 <<'PY'
+          # Permissao dentro do app: primeiro acesso a todos os arquivos
+          # (e o que libera .PsychOnline/mods), midia so se aquilo ja estiver ok.
+          import glob, re
+          fs = glob.glob('.haxelib/lime/**/GameActivity.java', recursive=True)
+          fs = [x for x in fs if 'templates' in x] or fs
+          assert len(fs) >= 1, fs
+          f = fs[0]
+          s = open(f).read()
+          code = (' try { boolean ok = true;'
+                  ' if (android.os.Build.VERSION.SDK_INT >= 30) { ok = (Boolean) android.os.Environment.class.getMethod("isExternalStorageManager").invoke(null); }'
+                  ' if (!ok) { android.content.Intent i = new android.content.Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION");'
+                  ' i.setData(android.net.Uri.parse("package:" + getPackageName())); startActivity(i); }'
+                  ' else if (android.os.Build.VERSION.SDK_INT >= 33) { String[] perms = new String[] {"android.permission.READ_MEDIA_AUDIO","android.permission.READ_MEDIA_IMAGES","android.permission.READ_MEDIA_VIDEO"};'
+                  ' boolean mediaOk = true; for (String p : perms) { if (checkSelfPermission(p) != 0) { mediaOk = false; } }'
+                  ' if (!mediaOk) { requestPermissions(perms, 4213); } }'
+                  ' } catch (Exception e) {}')
+          s2, n = re.subn(r'super\.onCreate\s*\([^;]*;', lambda m: m.group(0) + code, s, count=1)
+          assert n == 1, n
+          open(f, 'w').write(s2)
+          print('permissoes no app ok', f)
+          PY
           grep -R -n "READ_MEDIA_AUDIO" .haxelib/lime --include=GameActivity.java | head -3
-          python3 -c "import base64,os;os.makedirs('source/mobile',exist_ok=True);open('source/mobile/TouchNav.hx','wb').write(base64.b64decode('cGFja2FnZSBtb2JpbGU7CgppbXBvcnQgZmxpeGVsLkZseEc7CmltcG9ydCBvcGVuZmwuZGlzcGxheS5TcHJpdGU7CmltcG9ydCBvcGVuZmwuZXZlbnRzLkV2ZW50OwppbXBvcnQgb3BlbmZsLmV2ZW50cy5LZXlib2FyZEV2ZW50OwppbXBvcnQgb3BlbmZsLmV2ZW50cy5Nb3VzZUV2ZW50OwppbXBvcnQgb3BlbmZsLmV2ZW50cy5Ub3VjaEV2ZW50OwppbXBvcnQgb3BlbmZsLnRleHQuVGV4dEZpZWxkOwppbXBvcnQgb3BlbmZsLnRleHQuVGV4dEZvcm1hdDsKaW1wb3J0IG9wZW5mbC50ZXh0LlRleHRGb3JtYXRBbGlnbjsKCi8vIEhVRCBkZSB0b3F1ZSBwb3IgdGVsYSAocG9ydCBtb2JpbGUpLCBwb3NpY29lcyBkb3MgbGF5b3V0cyByZWFpcwovLyBleHRyYWlkb3MgZG8gcG9ydCBhbnRpZ28gKG1vYmlsZS1yZWFsL0J1dHRvbiArIERQYWQsIHRlbGEgMTI4MHg3MjApLgovLyBUaXR1bG8gZSBtZW51IHByaW5jaXBhbDogc2VtIEhVRCwgbyB0b3F1ZSB2YWkgZGlyZXRvIG5hIHRlbGEuCi8vIENhZGEgYm90YW8gY29uc29tZSB0b3VjaCBFIG1vdXNlIHNpbnRldGljbyBjb20gc3RvcFByb3BhZ2F0aW9uLAovLyBlbnRhbyBvIGNsaXF1ZSBuYW8gYXRyYXZlc3NhIHByYSB0cmFzIGRvIGNvbnRyb2xlIChjYW1hZGEgc2VwYXJhZGEpLgovLyBhY2NlcHQgPSBFTlRFUiAoU1BBQ0Ugbm8gRnJlZXBsYXkgZSBwcmV2aWV3LCBuYW8gc2VsZWNhbykuCmNsYXNzIFRvdWNoTmF2IGV4dGVuZHMgU3ByaXRlCnsKCXZhciBoZWxkOk1hcDxJbnQsIEludD4gPSBuZXcgTWFwKCk7Cgl2YXIgY3VyTGF5b3V0OlN0cmluZyA9ICI/IjsKCglwdWJsaWMgZnVuY3Rpb24gbmV3KCkKCXsKCQlzdXBlcigpOwoJCWFkZEV2ZW50TGlzdGVuZXIoRXZlbnQuQURERURfVE9fU1RBR0UsIG9uU3RhZ2UpOwoJfQoKCWZ1bmN0aW9uIG9uU3RhZ2UoZTpFdmVudCk6Vm9pZAoJewoJCXJlbW92ZUV2ZW50TGlzdGVuZXIoRXZlbnQuQURERURfVE9fU1RBR0UsIG9uU3RhZ2UpOwoJCWFkZEV2ZW50TGlzdGVuZXIoRXZlbnQuRU5URVJfRlJBTUUsIGZ1bmN0aW9uKF8pIHRpY2soKSk7CgkJc3RhZ2UuYWRkRXZlbnRMaXN0ZW5lcihFdmVudC5SRVNJWkUsIGZ1bmN0aW9uKF8pIGN1ckxheW91dCA9ICI/Iik7Cgl9CgoJZnVuY3Rpb24gdGljaygpOlZvaWQKCXsKCQl2YXIga2V5ID0gImRlZmF1bHQiOwoJCXRyeQoJCXsKCQkJaWYgKGNoYXRGb2N1c2VkKCkpCgkJCQlrZXkgPSAibm9uZSI7CgkJCWVsc2UgaWYgKEZseEcuc3RhdGUgIT0gbnVsbCkKCQkJewoJCQkJdmFyIHN0ID0gVHlwZS5nZXRDbGFzc05hbWUoVHlwZS5nZXRDbGFzcyhGbHhHLnN0YXRlKSk7CgkJCQl2YXIgc3ViID0gRmx4Ry5zdGF0ZS5zdWJTdGF0ZSA9PSBudWxsID8gIiIgOiBUeXBlLmdldENsYXNzTmFtZShUeXBlLmdldENsYXNzKEZseEcuc3RhdGUuc3ViU3RhdGUpKTsKCQkJCWtleSA9IGxheW91dEZvcihzdCwgc3ViKTsKCQkJfQoJCX0KCQljYXRjaCAoZTpEeW5hbWljKSB7fQoJCWlmIChrZXkgIT0gY3VyTGF5b3V0KQoJCXsKCQkJY3VyTGF5b3V0ID0ga2V5OwoJCQlidWlsZChrZXkpOwoJCX0KCX0KCglmdW5jdGlvbiBjaGF0Rm9jdXNlZCgpOkJvb2wKCXsKCQl0cnkKCQl7CgkJCXZhciBjbHMgPSBUeXBlLnJlc29sdmVDbGFzcygib25saW5lLm9iamVjdHMuQ2hhdEJveCIpOwoJCQlpZiAoY2xzID09IG51bGwpCgkJCQlyZXR1cm4gZmFsc2U7CgkJCXZhciBpbnN0OkR5bmFtaWMgPSBSZWZsZWN0LmZpZWxkKGNscywgImluc3RhbmNlIik7CgkJCXJldHVybiBpbnN0ICE9IG51bGwgJiYgUmVmbGVjdC5maWVsZChpbnN0LCAiZm9jdXNlZCIpID09IHRydWU7CgkJfQoJCWNhdGNoIChlOkR5bmFtaWMpCgkJCXJldHVybiBmYWxzZTsKCX0KCglmdW5jdGlvbiBsYXlvdXRGb3Ioc3Q6U3RyaW5nLCBzdWI6U3RyaW5nKTpTdHJpbmcKCXsKCQlpZiAoc3ViLmluZGV4T2YoIlBhdXNlU3ViU3RhdGUiKSA+PSAwKQoJCQlyZXR1cm4gInBhdXNlTWVudSI7CgkJaWYgKHN1Yi5pbmRleE9mKCJvcHRpb25zLiIpID09IDApCgkJCXJldHVybiAib3B0aW9ucyI7CgkJaWYgKHN1YiAhPSAiIikKCQkJcmV0dXJuICJzdWIiOwoJCWlmIChzdC5pbmRleE9mKCJUaXRsZVN0YXRlIikgPj0gMCB8fCBzdC5pbmRleE9mKCJNYWluTWVudVN0YXRlIikgPj0gMAoJCQl8fCBzdC5pbmRleE9mKCJMb2FkaW5nU3RhdGUiKSA+PSAwIHx8IHN0LmluZGV4T2YoIkZsYXNoaW5nU3RhdGUiKSA+PSAwKQoJCQlyZXR1cm4gIm5vbmUiOwoJCWlmIChzdC5pbmRleE9mKCJTdG9yeU1lbnVTdGF0ZSIpID49IDApCgkJCXJldHVybiAic3RvcnkiOwoJCWlmIChzdC5pbmRleE9mKCJGcmVlcGxheVN0YXRlIikgPj0gMCkKCQkJcmV0dXJuICJmcmVlcGxheSI7CgkJaWYgKHN0LmluZGV4T2YoIlJvb21TdGF0ZSIpID49IDApCgkJCXJldHVybiAicm9vbSI7CgkJaWYgKHN0LmluZGV4T2YoIkZpbmRSb29tU3RhdGUiKSA+PSAwKQoJCQlyZXR1cm4gImZpbmRSb29tIjsKCQlpZiAoc3QuaW5kZXhPZigiUmVzdWx0cyIpID49IDApCgkJCXJldHVybiAicmVzdWx0cyI7CgkJaWYgKHN0LmluZGV4T2YoIlBsYXlTdGF0ZSIpID49IDApCgkJCXJldHVybiAicGxheSI7CgkJaWYgKHN0LmluZGV4T2YoIlNraW5zU3RhdGUiKSA+PSAwKQoJCQlyZXR1cm4gInNraW5zIjsKCQlpZiAoc3QuaW5kZXhPZigiRG93bmxvYWRlclN0YXRlIikgPj0gMCkKCQkJcmV0dXJuICJkb3dubG9hZGVyIjsKCQlpZiAoc3QuaW5kZXhPZigiT3B0aW9uc1N0YXRlIikgPj0gMCB8fCBzdC5pbmRleE9mKCJPbmxpbmVPcHRpb25zU3RhdGUiKSA+PSAwKQoJCQlyZXR1cm4gIm9wdGlvbnMiOwoJCWlmIChzdC5pbmRleE9mKCJNb2RzTWVudVN0YXRlIikgPj0gMCB8fCBzdC5pbmRleE9mKCJPbmxpbmVTdGF0ZSIpID49IDAKCQkJfHwgc3QuaW5kZXhPZigiQ3JlZGl0c1N0YXRlIikgPj0gMCB8fCBzdC5pbmRleE9mKCJBY2hpZXZlbWVudHNNZW51U3RhdGUiKSA+PSAwCgkJCXx8IHN0LmluZGV4T2YoIlNldHVwTW9kc1N0YXRlIikgPj0gMCkKCQkJcmV0dXJuICJzaW1wbGUiOwoJCXJldHVybiAiZGVmYXVsdCI7Cgl9CgoJLy8gY3gvY3kgPSBjZW50cm8gbm8gbGF5b3V0IDEyODB4NzIwOyBsYWRvIGRpcmVpdG8gYW5jb3JhIG5hIGJvcmRhCglmdW5jdGlvbiBidG4oY3g6RmxvYXQsIGN5OkZsb2F0LCBsYWJlbDpTdHJpbmcsIGNvZGVzOkFycmF5PEludD4sID9yOkZsb2F0KTpWb2lkCgl7CgkJdmFyIHc6RmxvYXQgPSBzdGFnZS5zdGFnZVdpZHRoOwoJCXZhciBoOkZsb2F0ID0gc3RhZ2Uuc3RhZ2VIZWlnaHQ7CgkJdmFyIHU6RmxvYXQgPSBoIC8gNzIwOwoJCWlmIChyID09IG51bGwpCgkJCXIgPSA1ODsKCQl2YXIgeDpGbG9hdCA9IGN4ID4gNjQwID8gdyAtICgxMjgwIC0gY3gpICogdSA6IGN4ICogdTsKCQl2YXIgYiA9IG5ldyBTcHJpdGUoKTsKCQliLmdyYXBoaWNzLmxpbmVTdHlsZSgzLCAweEZGRkZGRiwgMC43KTsKCQliLmdyYXBoaWNzLmJlZ2luRmlsbCgweDAwMDAwMCwgMC40NSk7CgkJYi5ncmFwaGljcy5kcmF3Q2lyY2xlKDAsIDAsIHIgKiB1KTsKCQliLmdyYXBoaWNzLmVuZEZpbGwoKTsKCQliLnggPSB4OwoJCWIueSA9IGN5ICogdTsKCQliLm1vdXNlQ2hpbGRyZW4gPSBmYWxzZTsKCQl2YXIgdCA9IG5ldyBUZXh0RmllbGQoKTsKCQl2YXIgZnM6RmxvYXQgPSBsYWJlbC5sZW5ndGggPiAyID8gciAqIDAuNDIgOiByICogMC43NTsKCQl0LmRlZmF1bHRUZXh0Rm9ybWF0ID0gbmV3IFRleHRGb3JtYXQobnVsbCwgU3RkLmludChmcyAqIHUpLCAweEZGRkZGRiwgdHJ1ZSwgZmFsc2UsIGZhbHNlLCBudWxsLCBudWxsLCBUZXh0Rm9ybWF0QWxpZ24uQ0VOVEVSKTsKCQl0LnRleHQgPSBsYWJlbDsKCQl0LndpZHRoID0gciAqIDIgKiB1OwoJCXQuaGVpZ2h0ID0gciAqIHU7CgkJdC54ID0gLXIgKiB1OwoJCXQueSA9IC1mcyAqIDAuNjIgKiB1OwoJCXQuc2VsZWN0YWJsZSA9IGZhbHNlOwoJCXQubW91c2VFbmFibGVkID0gZmFsc2U7CgkJYi5hZGRDaGlsZCh0KTsKCQl2YXIgZG93biA9IGZ1bmN0aW9uKGU6RXZlbnQpCgkJewoJCQllLnN0b3BQcm9wYWdhdGlvbigpOwoJCQlmb3IgKGMgaW4gY29kZXMpCgkJCQlwcmVzcyhjKTsKCQl9OwoJCXZhciB1cCA9IGZ1bmN0aW9uKGU6RXZlbnQpCgkJewoJCQllLnN0b3BQcm9wYWdhdGlvbigpOwoJCQlmb3IgKGMgaW4gY29kZXMpCgkJCQlyZWxlYXNlKGMpOwoJCX07CgkJdmFyIGVhdCA9IGZ1bmN0aW9uKGU6RXZlbnQpIGUuc3RvcFByb3BhZ2F0aW9uKCk7CgkJYi5hZGRFdmVudExpc3RlbmVyKFRvdWNoRXZlbnQuVE9VQ0hfQkVHSU4sIGRvd24pOwoJCWIuYWRkRXZlbnRMaXN0ZW5lcihUb3VjaEV2ZW50LlRPVUNIX0VORCwgdXApOwoJCWIuYWRkRXZlbnRMaXN0ZW5lcihUb3VjaEV2ZW50LlRPVUNIX01PVkUsIGVhdCk7CgkJYi5hZGRFdmVudExpc3RlbmVyKE1vdXNlRXZlbnQuTU9VU0VfRE9XTiwgZG93bik7CgkJYi5hZGRFdmVudExpc3RlbmVyKE1vdXNlRXZlbnQuTU9VU0VfVVAsIHVwKTsKCQliLmFkZEV2ZW50TGlzdGVuZXIoTW91c2VFdmVudC5NT1VTRV9NT1ZFLCBlYXQpOwoJCWFkZENoaWxkKGIpOwoJfQoKCWZ1bmN0aW9uIGRwYWQoY3g6RmxvYXQsIGN5OkZsb2F0KTpWb2lkCgl7CgkJYnRuKGN4LCBjeSAtIDgzLCAiXiIsIFszOF0sIDUwKTsKCQlidG4oY3gsIGN5ICsgODMsICJ2IiwgWzQwXSwgNTApOwoJCWJ0bihjeCAtIDgzLCBjeSwgIjwiLCBbMzddLCA1MCk7CgkJYnRuKGN4ICsgODMsIGN5LCAiPiIsIFszOV0sIDUwKTsKCX0KCglmdW5jdGlvbiBkcGFkVXBEb3duKCk6Vm9pZAoJewoJCWJ0big3MCwgNTQwLCAiXiIsIFszOF0sIDU1KTsKCQlidG4oNzAsIDY2MCwgInYiLCBbNDBdLCA1NSk7Cgl9CgoJZnVuY3Rpb24gYWNjZXB0QmFjaygpOlZvaWQKCXsKCQlidG4oMTIxNCwgNjU0LCAiQSIsIFsxM10pOyAvLyBhY2NlcHQgRU5URVIKCQlidG4oMTA5NCwgNjU0LCAiQiIsIFs4XSk7IC8vIGJhY2sgQkFDS1NQQUNFCgl9CgoJZnVuY3Rpb24gYnVpbGQoa2V5OlN0cmluZyk6Vm9pZAoJewoJCXJlbW92ZUNoaWxkcmVuKCk7CgkJcmVsZWFzZUFsbCgpOwoJCXN3aXRjaCAoa2V5KQoJCXsKCQkJY2FzZSAibm9uZSI6CgkJCWNhc2UgInBsYXkiOiAvLyBQX0NfVCBkbyBwb3J0IGFudGlnbzogdG9wbyBkaXJlaXRvCgkJCQlidG4oMTIxNCwgNjEsICJJSSIsIFsyN10sIDUwKTsgLy8gcGF1c2UgRVNDQVBFCgkJCQlidG4oMTA5NCwgNjEsICJjaGF0IiwgWzldLCA1MCk7IC8vIFRBQgoJCQkJYnRuKDk3NCwgNjEsICJ0YXVudCIsIFs4NF0sIDUwKTsgLy8gVAoJCQljYXNlICJwYXVzZU1lbnUiOgoJCQkJZHBhZFVwRG93bigpOwoJCQkJYnRuKDEyMTQsIDY1NCwgIkEiLCBbMTNdKTsKCQkJCWJ0bigxMDk0LCA2NTQsICJCIiwgWzI3XSk7CgkJCWNhc2UgIm9wdGlvbnMiOgoJCQkJZHBhZCgxMjgsIDU5NSk7CgkJCQlhY2NlcHRCYWNrKCk7CgkJCQlidG4oOTc0LCA2NTQsICJSIiwgWzgyXSk7IC8vIHJlc2V0CgkJCWNhc2UgInN0b3J5IjoKCQkJCWRwYWQoMTI4LCA1OTUpOwoJCQkJYWNjZXB0QmFjaygpOwoJCQkJYnRuKDk3NCwgNjU0LCAiY3RybCIsIFsxN10pOwoJCQkJYnRuKDg1NCwgNjU0LCAiUiIsIFs4Ml0pOwoJCQljYXNlICJmcmVlcGxheSI6CgkJCQlkcGFkKDEyOCwgNTk1KTsKCQkJCWFjY2VwdEJhY2soKTsKCQkJCWJ0big5NzQsIDY1NCwgInBsYXkiLCBbMzJdKTsgLy8gU1BBQ0UgcHJldmlldwoJCQkJYnRuKDg1NCwgNjU0LCAiZmF2IiwgWzgxXSk7IC8vIFEKCQkJCWJ0bigxMjE0LCA1MzQsICJzaGlmdCIsIFsxNl0pOwoJCQkJYnRuKDEwOTQsIDUzNCwgInNraW5zIiwgWzldKTsgLy8gVEFCCgkJCQlidG4oOTc0LCA1MzQsICJjdHJsIiwgWzE3XSk7CgkJCQlidG4oODU0LCA1MzQsICJSIiwgWzgyXSk7CgkJCQlidG4oMTIxNCwgNDE0LCAiRiIsIFs3MF0pOyAvLyBidXNjYQoJCQljYXNlICJyb29tIjogLy8gT05MSU5FX1JPT00gKyBEUGFkIE9OTElORV9GVUxMIChjYW50YXIgY29tIGFsdCkKCQkJCWRwYWQoMTI4LCAzMjgpOwoJCQkJYnRuKDk2OSwgMjMzLCAiY3RybCIsIFsxN10pOwoJCQkJYnRuKDEwOTMsIDIzMywgInRhdW50IiwgWzE4LCA4NF0pOyAvLyBBTFQrVAoJCQkJYnRuKDEyMTcsIDIzMywgImFsdCIsIFsxOF0pOwoJCQkJYnRuKDEwOTMsIDM1NywgImNoYXQiLCBbOV0pOyAvLyBUQUIKCQkJCWJ0bigxMjE3LCAzNTcsICJCIiwgWzI3XSk7IC8vIEVTQ0FQRSBmZWNoYSBjaGF0CgkJCWNhc2UgImZpbmRSb29tIjoKCQkJCWRwYWRVcERvd24oKTsKCQkJCWJ0bigxMjE0LCA2NTQsICJBIiwgWzEzXSk7CgkJCQlidG4oMTA5NCwgNjU0LCAicmVmcmVzaCIsIFs4Ml0pOyAvLyBSCgkJCQlidG4oOTc0LCA2NTQsICJCIiwgWzhdKTsKCQkJY2FzZSAicmVzdWx0cyI6IC8vIEJBQ0tfQ0hBVF9UQVVOVAoJCQkJYnRuKDEwOTMsIDY1NywgImNoYXQiLCBbOV0pOwoJCQkJYnRuKDEyMTcsIDY1NywgIkIiLCBbOF0pOwoJCQkJYnRuKDEyMTcsIDUzMywgInRhdW50IiwgWzg0XSk7CgkJCWNhc2UgInNraW5zIjoKCQkJCWRwYWQoMTI4LCA1OTUpOwoJCQkJYnRuKDgzMSwgNTI2LCAiY3RybCIsIFsxN10sIDU1KTsKCQkJCWJ0big5NTcsIDUyNiwgInNoaWZ0IiwgWzE2XSwgNTUpOwoJCQkJYnRuKDEwODMsIDUyNiwgIkYxIiwgWzExMl0sIDU1KTsKCQkJCWJ0bigxMjA5LCA1MjYsICJGMiIsIFsxMTNdLCA1NSk7CgkJCQlidG4oODMxLCA2NDYsICI4IiwgWzU2XSwgNTUpOwoJCQkJYnRuKDk1NywgNjQ2LCAidGFiIiwgWzldLCA1NSk7CgkJCQlidG4oMTA4MywgNjQ2LCAiQiIsIFs4XSwgNTUpOwoJCQkJYnRuKDEyMDksIDY0NiwgIkEiLCBbMTNdLCA1NSk7CgkJCWNhc2UgImRvd25sb2FkZXIiOgoJCQkJZHBhZCgxMjgsIDU5NSk7CgkJCQlhY2NlcHRCYWNrKCk7CgkJCQlidG4oOTc0LCA2NTQsICJ0YWIiLCBbOV0pOwoJCQljYXNlICJzaW1wbGUiOgoJCQkJZHBhZFVwRG93bigpOwoJCQkJYWNjZXB0QmFjaygpOwoJCQlkZWZhdWx0OiAvLyAic3ViIiBlIHF1YWxxdWVyIG91dHJhIHRlbGE6IG51bmNhIHNlbSBuYXZlZ2FjYW8KCQkJCWRwYWQoMTI4LCA1OTUpOwoJCQkJYWNjZXB0QmFjaygpOwoJCQkJYnRuKDk3NCwgNjU0LCAiUiIsIFs4Ml0pOwoJCX0KCX0KCglmdW5jdGlvbiBwcmVzcyhjb2RlOkludCk6Vm9pZAoJewoJCXZhciBuID0gKGhlbGQuZXhpc3RzKGNvZGUpID8gaGVsZC5nZXQoY29kZSkgOiAwKSArIDE7CgkJaGVsZC5zZXQoY29kZSwgbik7CgkJaWYgKG4gPT0gMSkKCQkJc3RhZ2UuZGlzcGF0Y2hFdmVudChuZXcgS2V5Ym9hcmRFdmVudChLZXlib2FyZEV2ZW50LktFWV9ET1dOLCB0cnVlLCBmYWxzZSwgMCwgY29kZSkpOwoJfQoKCWZ1bmN0aW9uIHJlbGVhc2UoY29kZTpJbnQpOlZvaWQKCXsKCQlpZiAoIWhlbGQuZXhpc3RzKGNvZGUpKQoJCQlyZXR1cm47CgkJdmFyIG4gPSBoZWxkLmdldChjb2RlKSAtIDE7CgkJaWYgKG4gPD0gMCkKCQl7CgkJCWhlbGQucmVtb3ZlKGNvZGUpOwoJCQlzdGFnZS5kaXNwYXRjaEV2ZW50KG5ldyBLZXlib2FyZEV2ZW50KEtleWJvYXJkRXZlbnQuS0VZX1VQLCB0cnVlLCBmYWxzZSwgMCwgY29kZSkpOwoJCX0KCQllbHNlCgkJCWhlbGQuc2V0KGNvZGUsIG4pOwoJfQoKCWZ1bmN0aW9uIHJlbGVhc2VBbGwoKTpWb2lkCgl7CgkJZm9yIChjb2RlIGluIFtmb3IgKGsgaW4gaGVsZC5rZXlzKCkpIGtdKQoJCXsKCQkJaGVsZC5yZW1vdmUoY29kZSk7CgkJCWlmIChzdGFnZSAhPSBudWxsKQoJCQkJc3RhZ2UuZGlzcGF0Y2hFdmVudChuZXcgS2V5Ym9hcmRFdmVudChLZXlib2FyZEV2ZW50LktFWV9VUCwgdHJ1ZSwgZmFsc2UsIDAsIGNvZGUpKTsKCQl9Cgl9Cn0K'));print('TouchNav v2 ok')"
-          python3 -c "p='source/Main.hx';s=open(p).read();a='Lib.current.addChild(alertSprite);';assert s.count(a)==1,s.count(a);open(p,'w').write(s.replace(a,a+' Lib.current.addChild(new mobile.TouchNav());'));print('TouchNav ligado ok')"
-          grep -n TouchNav source/Main.hx source/mobile/TouchNav.hx | head -3
-          python3 -c "p='source/online/network/Auth.hx';s=open(p).read();a='\t\tif ((saveData.id == null || saveData.token == null) && FileSystem.exists(savePath))\n\t\t\tFileSystem.deleteFile(savePath);';b=a+'\n\t\telse if (saveData.id != null && saveData.token != null) { if (!FileSystem.exists(Path.directory(savePath))) FileSystem.createDirectory(Path.directory(savePath)); File.saveContent(savePath, Json.stringify(saveData)); }';assert s.count(a)==1,s.count(a);open(p,'w').write(s.replace(a,b));print('login salvo na hora ok')"
+          mkdir -p source/mobile
+          cat > source/mobile/TouchNav.hx <<'EOF'
+          package mobile;
+
+          import flixel.FlxG;
+          import openfl.display.Sprite;
+          import openfl.events.Event;
+          import openfl.events.KeyboardEvent;
+          import openfl.events.MouseEvent;
+          import openfl.events.TouchEvent;
+          import openfl.text.TextField;
+          import openfl.text.TextFormat;
+          import openfl.text.TextFormatAlign;
+
+          // HUD de toque por tela (port mobile), posicoes dos layouts reais
+          // extraidos do port antigo (mobile-real/Button + DPad, tela 1280x720).
+          // Titulo e menu principal: sem HUD, o toque vai direto na tela.
+          // Cada botao consome touch E mouse sintetico com stopPropagation,
+          // entao o clique nao atravessa pra tras do controle (camada separada).
+          // accept = ENTER (SPACE no Freeplay e preview, nao selecao).
+          // Na gameplay entram as hitboxes do port antigo (mobile-real/Hitbox):
+          // faixas de tela cheia, uma por tecla, cores do layout Default
+          // (320x720 por faixa no 4K) e opacidade da aba Mobile das opcoes
+          // (ClientPrefs.data.mobileHitboxOpacity, 0 = transparente).
+          // Se a musica trocar a quantidade de setas no meio (multikey),
+          // as faixas sao remontadas na hora.
+          class TouchNav extends Sprite
+          {
+          	var held:Map<Int, Int> = new Map();
+          	var mouseHeld:Map<Int, Bool> = new Map();
+          	var lastTouchMs:Float = 0;
+          	var curLayout:String = "?";
+
+          	public function new()
+          	{
+          		super();
+          		addEventListener(Event.ADDED_TO_STAGE, onStage);
+          	}
+
+          	function onStage(e:Event):Void
+          	{
+          		removeEventListener(Event.ADDED_TO_STAGE, onStage);
+          		addEventListener(Event.ENTER_FRAME, function(_) tick());
+          		stage.addEventListener(Event.RESIZE, function(_) curLayout = "?");
+          	}
+
+          	function tick():Void
+          	{
+          		var key = "default";
+          		try
+          		{
+          			if (chatFocused())
+          				key = "none";
+          			else if (FlxG.state != null)
+          			{
+          				var st = Type.getClassName(Type.getClass(FlxG.state));
+          				var sub = FlxG.state.subState == null ? "" : Type.getClassName(Type.getClass(FlxG.state.subState));
+          				key = layoutFor(st, sub);
+          				if (key == "play")
+          					key = "play" + maniaKeys();
+          			}
+          		}
+          		catch (e:Dynamic) {}
+          		if (key != curLayout)
+          		{
+          			curLayout = key;
+          			build(key);
+          		}
+          	}
+
+          	function chatFocused():Bool
+          	{
+          		try
+          		{
+          			var cls = Type.resolveClass("online.objects.ChatBox");
+          			if (cls == null)
+          				return false;
+          			var inst:Dynamic = Reflect.field(cls, "instance");
+          			return inst != null && Reflect.field(inst, "focused") == true;
+          		}
+          		catch (e:Dynamic)
+          			return false;
+          	}
+
+          	function layoutFor(st:String, sub:String):String
+          	{
+          		if (sub.indexOf("PauseSubState") >= 0)
+          			return "pauseMenu";
+          		if (sub.indexOf("options.") == 0)
+          			return "options";
+          		if (sub != "")
+          			return "sub";
+          		if (st.indexOf("TitleState") >= 0 || st.indexOf("MainMenuState") >= 0
+          			|| st.indexOf("LoadingState") >= 0 || st.indexOf("FlashingState") >= 0)
+          			return "none";
+          		if (st.indexOf("StoryMenuState") >= 0)
+          			return "story";
+          		if (st.indexOf("FreeplayState") >= 0)
+          			return "freeplay";
+          		if (st.indexOf("RoomState") >= 0)
+          			return "room";
+          		if (st.indexOf("FindRoomState") >= 0)
+          			return "findRoom";
+          		if (st.indexOf("Results") >= 0)
+          			return "results";
+          		if (st.indexOf("PlayState") >= 0)
+          			return "play";
+          		if (st.indexOf("SkinsState") >= 0)
+          			return "skins";
+          		if (st.indexOf("DownloaderState") >= 0)
+          			return "downloader";
+          		if (st.indexOf("OptionsState") >= 0 || st.indexOf("OnlineOptionsState") >= 0)
+          			return "options";
+          		if (st.indexOf("ModsMenuState") >= 0 || st.indexOf("OnlineState") >= 0
+          			|| st.indexOf("CreditsState") >= 0 || st.indexOf("AchievementsMenuState") >= 0
+          			|| st.indexOf("SetupModsState") >= 0)
+          			return "simple";
+          		return "default";
+          	}
+
+          	// cx/cy = centro no layout 1280x720; lado direito ancora na borda
+          	function btn(cx:Float, cy:Float, label:String, codes:Array<Int>, ?r:Float):Void
+          	{
+          		var w:Float = stage.stageWidth;
+          		var h:Float = stage.stageHeight;
+          		var u:Float = h / 720;
+          		if (r == null)
+          			r = 58;
+          		var x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;
+          		var b = new Sprite();
+          		b.graphics.lineStyle(3, 0xFFFFFF, 0.7);
+          		b.graphics.beginFill(0x000000, 0.45);
+          		b.graphics.drawCircle(0, 0, r * u);
+          		b.graphics.endFill();
+          		b.x = x;
+          		b.y = cy * u;
+          		b.mouseChildren = false;
+          		var t = new TextField();
+          		var fs:Float = label.length > 2 ? r * 0.42 : r * 0.75;
+          		t.defaultTextFormat = new TextFormat(null, Std.int(fs * u), 0xFFFFFF, true, false, false, null, null, TextFormatAlign.CENTER);
+          		t.text = label;
+          		t.width = r * 2 * u;
+          		t.height = r * u;
+          		t.x = -r * u;
+          		t.y = -fs * 0.62 * u;
+          		t.selectable = false;
+          		t.mouseEnabled = false;
+          		b.addChild(t);
+          		var down = function(e:Event)
+          		{
+          			e.stopPropagation();
+          			for (c in codes)
+          				press(c);
+          		};
+          		var up = function(e:Event)
+          		{
+          			e.stopPropagation();
+          			for (c in codes)
+          				release(c);
+          		};
+          		var eat = function(e:Event) e.stopPropagation();
+          		b.addEventListener(TouchEvent.TOUCH_BEGIN, down);
+          		b.addEventListener(TouchEvent.TOUCH_END, up);
+          		b.addEventListener(TouchEvent.TOUCH_MOVE, eat);
+          		b.addEventListener(MouseEvent.MOUSE_DOWN, down);
+          		b.addEventListener(MouseEvent.MOUSE_UP, up);
+          		b.addEventListener(MouseEvent.MOUSE_MOVE, eat);
+          		addChild(b);
+          	}
+
+          	function dpad(cx:Float, cy:Float):Void
+          	{
+          		btn(cx, cy - 83, "^", [38], 50);
+          		btn(cx, cy + 83, "v", [40], 50);
+          		btn(cx - 83, cy, "<", [37], 50);
+          		btn(cx + 83, cy, ">", [39], 50);
+          	}
+
+          	function dpadUpDown():Void
+          	{
+          		btn(70, 540, "^", [38], 55);
+          		btn(70, 660, "v", [40], 55);
+          	}
+
+          	function acceptBack():Void
+          	{
+          		btn(1214, 654, "A", [13]); // accept ENTER
+          		btn(1094, 654, "B", [8]); // back BACKSPACE
+          	}
+
+          	function maniaKeys():Int
+          	{
+          		try
+          		{
+          			var cls = Type.resolveClass("objects.Note");
+          			if (cls != null)
+          			{
+          				var k:Int = Reflect.field(cls, "maniaKeys");
+          				if (k >= 1 && k <= 61)
+          					return k;
+          			}
+          		}
+          		catch (e:Dynamic) {}
+          		return 4;
+          	}
+
+          	function hitboxOpacity():Float
+          	{
+          		try
+          		{
+          			var cls = Type.resolveClass("backend.ClientPrefs");
+          			var data:Dynamic = Reflect.field(cls, "data");
+          			var v:Float = Reflect.field(data, "mobileHitboxOpacity");
+          			if (v < 0)
+          				v = 0;
+          			if (v > 1)
+          				v = 1;
+          			return v;
+          		}
+          		catch (e:Dynamic) {}
+          		return 0.35;
+          	}
+
+          	// Codigo da tecla ligada a esse id nas opcoes (respeita rebind).
+          	// Sem bind (ex.: acima de 9K, que o motor nao liga sozinho),
+          	// devolve -1 e a faixa fica so visual nesta versao.
+          	function codeFor(id:String, fallback:Int):Int
+          	{
+          		try
+          		{
+          			var cls = Type.resolveClass("backend.ClientPrefs");
+          			var binds:Dynamic = Reflect.field(cls, "keyBinds");
+          			var arr:Array<Dynamic> = binds.get(id);
+          			if (arr != null && arr.length > 0)
+          				return Std.int(arr[0]);
+          		}
+          		catch (e:Dynamic) {}
+          		return fallback;
+          	}
+
+          	function hitbox():Void
+          	{
+          		var keys = maniaKeys();
+          		var ids = keys == 4 ? ["note_left", "note_down", "note_up", "note_right"]
+          			: [for (i in 0...keys) keys + "k_note_" + (i + 1)];
+          		var fallbacks = [65, 83, 87, 68]; // A S W D, padrao do 4K
+          		// cores do layout Default do port antigo
+          		var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F];
+          		var opacity = hitboxOpacity();
+          		var w:Float = stage.stageWidth;
+          		var h:Float = stage.stageHeight;
+          		var laneW:Float = w / keys;
+          		for (i in 0...keys)
+          		{
+          			var code = codeFor(ids[i], i < fallbacks.length && keys == 4 ? fallbacks[i] : -1);
+          			var lane = new Sprite();
+          			// opacidade 0 continua tocavel: 0.01 e invisivel na pratica
+          			lane.graphics.beginFill(colors[i % colors.length], opacity < 0.01 ? 0.01 : opacity);
+          			lane.graphics.drawRect(0, 0, laneW, h);
+          			lane.graphics.endFill();
+          			if (opacity > 0)
+          			{
+          				lane.graphics.lineStyle(2, 0xFFFFFF, opacity + 0.25 > 1 ? 1 : opacity + 0.25);
+          				lane.graphics.drawRect(1, 1, laneW - 2, h - 2);
+          			}
+          			lane.x = i * laneW;
+          			lane.mouseChildren = false;
+          			var downTouch = function(e:Event)
+          			{
+          				e.stopPropagation();
+          				lastTouchMs = Date.now().getTime();
+          				if (code >= 0)
+          					press(code);
+          			};
+          			var upTouch = function(e:Event)
+          			{
+          				e.stopPropagation();
+          				lastTouchMs = Date.now().getTime();
+          				if (code >= 0)
+          					release(code);
+          			};
+          			// mouse sintetico do toque nao aperta de novo (senao a nota
+          			// fica segurada depois de soltar); mouse de verdade aperta.
+          			var downMouse = function(e:Event)
+          			{
+          				e.stopPropagation();
+          				if (code >= 0 && Date.now().getTime() - lastTouchMs > 500)
+          				{
+          					mouseHeld.set(code, true);
+          					press(code);
+          				}
+          			};
+          			var upMouse = function(e:Event)
+          			{
+          				e.stopPropagation();
+          				if (code >= 0 && mouseHeld.exists(code))
+          				{
+          					mouseHeld.remove(code);
+          					release(code);
+          				}
+          			};
+          			var eat = function(e:Event) e.stopPropagation();
+          			lane.addEventListener(TouchEvent.TOUCH_BEGIN, downTouch);
+          			lane.addEventListener(TouchEvent.TOUCH_END, upTouch);
+          			lane.addEventListener(TouchEvent.TOUCH_MOVE, eat);
+          			lane.addEventListener(MouseEvent.MOUSE_DOWN, downMouse);
+          			lane.addEventListener(MouseEvent.MOUSE_UP, upMouse);
+          			lane.addEventListener(MouseEvent.MOUSE_MOVE, eat);
+          			addChild(lane);
+          		}
+          	}
+
+          	function build(key:String):Void
+          	{
+          		removeChildren();
+          		releaseAll();
+          		mouseHeld = new Map();
+          		if (key.indexOf("play") == 0)
+          		{
+          			hitbox(); // faixas primeiro, botoes do topo por cima
+          			btn(1214, 61, "II", [27], 50); // pause ESCAPE
+          			btn(1094, 61, "chat", [9], 50); // TAB
+          			btn(974, 61, "taunt", [84], 50); // T
+          			return;
+          		}
+          		switch (key)
+          		{
+          			case "none":
+          			case "pauseMenu":
+          				dpadUpDown();
+          				btn(1214, 654, "A", [13]);
+          				btn(1094, 654, "B", [27]);
+          			case "options":
+          				dpad(128, 595);
+          				acceptBack();
+          				btn(974, 654, "R", [82]); // reset
+          			case "story":
+          				dpad(128, 595);
+          				acceptBack();
+          				btn(974, 654, "ctrl", [17]);
+          				btn(854, 654, "R", [82]);
+          			case "freeplay":
+          				dpad(128, 595);
+          				acceptBack();
+          				btn(974, 654, "play", [32]); // SPACE preview
+          				btn(854, 654, "fav", [81]); // Q
+          				btn(1214, 534, "shift", [16]);
+          				btn(1094, 534, "skins", [9]); // TAB
+          				btn(974, 534, "ctrl", [17]);
+          				btn(854, 534, "R", [82]);
+          				btn(1214, 414, "F", [70]); // busca
+          			case "room": // ONLINE_ROOM + DPad ONLINE_FULL (cantar com alt)
+          				dpad(128, 328);
+          				btn(969, 233, "ctrl", [17]);
+          				btn(1093, 233, "taunt", [18, 84]); // ALT+T
+          				btn(1217, 233, "alt", [18]);
+          				btn(1093, 357, "chat", [9]); // TAB
+          				btn(1217, 357, "B", [27]); // ESCAPE fecha chat
+          			case "findRoom":
+          				dpadUpDown();
+          				btn(1214, 654, "A", [13]);
+          				btn(1094, 654, "refresh", [82]); // R
+          				btn(974, 654, "B", [8]);
+          			case "results": // BACK_CHAT_TAUNT
+          				btn(1093, 657, "chat", [9]);
+          				btn(1217, 657, "B", [8]);
+          				btn(1217, 533, "taunt", [84]);
+          			case "skins":
+          				dpad(128, 595);
+          				btn(831, 526, "ctrl", [17], 55);
+          				btn(957, 526, "shift", [16], 55);
+          				btn(1083, 526, "F1", [112], 55);
+          				btn(1209, 526, "F2", [113], 55);
+          				btn(831, 646, "8", [56], 55);
+          				btn(957, 646, "tab", [9], 55);
+          				btn(1083, 646, "B", [8], 55);
+          				btn(1209, 646, "A", [13], 55);
+          			case "downloader":
+          				dpad(128, 595);
+          				acceptBack();
+          				btn(974, 654, "tab", [9]);
+          			case "simple":
+          				dpadUpDown();
+          				acceptBack();
+          			default: // "sub" e qualquer outra tela: nunca sem navegacao
+          				dpad(128, 595);
+          				acceptBack();
+          				btn(974, 654, "R", [82]);
+          		}
+          	}
+
+          	function press(code:Int):Void
+          	{
+          		var n = (held.exists(code) ? held.get(code) : 0) + 1;
+          		held.set(code, n);
+          		if (n == 1)
+          			stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_DOWN, true, false, 0, code));
+          	}
+
+          	function release(code:Int):Void
+          	{
+          		if (!held.exists(code))
+          			return;
+          		var n = held.get(code) - 1;
+          		if (n <= 0)
+          		{
+          			held.remove(code);
+          			stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_UP, true, false, 0, code));
+          		}
+          		else
+          			held.set(code, n);
+          	}
+
+          	function releaseAll():Void
+          	{
+          		for (code in [for (k in held.keys()) k])
+          		{
+          			held.remove(code);
+          			if (stage != null)
+          				stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_UP, true, false, 0, code));
+          		}
+          	}
+          }
+          EOF
+          cat > source/mobile/MobileDiag.hx <<'EOF'
+          package mobile;
+
+          #if sys
+          import sys.io.File;
+          import sys.FileSystem;
+          #end
+
+          // Rastro de carregamento do port mobile: cada etapa importante grava
+          // uma linha em .PsychOnline/crash/mobile-breadcrumb.txt. Se o jogo
+          // fechar carregando um mod, a ultima linha diz exatamente onde parou,
+          // mesmo se o tratador de crash nao conseguir gravar o log completo.
+          class MobileDiag
+          {
+          	public static function mark(msg:String):Void
+          	{
+          		#if sys
+          		try
+          		{
+          			var dir = '/storage/emulated/0/.PsychOnline/crash';
+          			if (!FileSystem.exists(dir))
+          				FileSystem.createDirectory(dir);
+          			var out = File.append(dir + '/mobile-breadcrumb.txt', false);
+          			out.writeString(Date.now().toString() + ' ' + msg + '\n');
+          			out.close();
+          		}
+          		catch (e:Dynamic) {}
+          		#end
+          	}
+          }
+          EOF
+          cat > source/options/MobileSettingsSubState.hx <<'EOF'
+          package options;
+
+          // Aba Mobile das opcoes (port mobile): configuracao propria da
+          // hitbox de toque da gameplay.
+          class MobileSettingsSubState extends BaseOptionsMenu
+          {
+          	public function new()
+          	{
+          		title = 'Mobile';
+          		rpcTitle = 'Mobile Settings Menu';
+
+          		var option:Option = new Option('Hitbox Opacity',
+          			'How visible the touch hitbox lanes are during gameplay.\n0% leaves them transparent, but they still work.',
+          			'mobileHitboxOpacity',
+          			'percent');
+          		addOption(option);
+
+          		super();
+          	}
+          }
+          EOF
+          python3 <<'PY'
+
+          p = 'source/Main.hx'
+          s = open(p).read()
+          old = 'Lib.current.addChild(alertSprite);'
+          assert s.count(old) == 1, s.count(old)
+          open(p, 'w').write(s.replace(old, old + ' Lib.current.addChild(new mobile.TouchNav());'))
+          print('TouchNav ligado ok')
+          PY
+          grep -n "TouchNav\|MobileDiag\|MobileSettings" source/Main.hx source/mobile/TouchNav.hx source/options/MobileSettingsSubState.hx | head -5
+          python3 <<'PY'
+
+          # Login salvo na hora de logar, nao so ao fechar direito:
+          # no Android o sistema mata o jogo sem passar pelo fechamento.
+          p = 'source/online/network/Auth.hx'
+          s = open(p).read()
+          old = ("\t\tif ((saveData.id == null || saveData.token == null) && FileSystem.exists(savePath))\n"
+                 "\t\t\tFileSystem.deleteFile(savePath);")
+          new = old + ("\n\t\telse if (saveData.id != null && saveData.token != null) { "
+                       "if (!FileSystem.exists(Path.directory(savePath))) FileSystem.createDirectory(Path.directory(savePath)); "
+                       "File.saveContent(savePath, Json.stringify(saveData)); }")
+          assert s.count(old) == 1, s.count(old)
+          open(p, 'w').write(s.replace(old, new))
+          print('login salvo na hora ok')
+          PY
           grep -n "else if (saveData.id" source/online/network/Auth.hx
-          python3 -c "import base64;exec(base64.b64decode('CiMgTmFvIGZlY2hhciBvIGFwcDogbW9kc0xpc3Qgc2VtIHBlcm1pc3NhbywgbXVzaWNhIGRhIHNhbGEgc2VtIG1vZAojIGxvY2FsLCBlIGNyYXNoIGxvZyB0YW1iZW0gZW0gLlBzeWNoT25saW5lL2NyYXNoICh2aXNpdmVsIG5vIGNlbHVsYXIpLgpkZWYgcGF0Y2gocGF0aCwgcGFpcnMpOgogICAgcyA9IG9wZW4ocGF0aCkucmVhZCgpCiAgICBmb3Igb2xkLCBuZXcgaW4gcGFpcnM6CiAgICAgICAgYXNzZXJ0IHMuY291bnQob2xkKSA9PSAxLCAocGF0aCwgb2xkWzo3MF0sIHMuY291bnQob2xkKSkKICAgICAgICBzID0gcy5yZXBsYWNlKG9sZCwgbmV3KQogICAgb3BlbihwYXRoLCAndycpLndyaXRlKHMpCiAgICBwcmludCgnZXh0cmEgb2snLCBwYXRoKQoKcGF0Y2goJ3NvdXJjZS9iYWNrZW5kL01vZHMuaHgnLCBbCiAgICAoIkZpbGUuc2F2ZUNvbnRlbnQoJ21vZHNMaXN0LnR4dCcsIGZpbGVTdHIpOyIsCiAgICAgInRyeSB7IEZpbGUuc2F2ZUNvbnRlbnQoJ21vZHNMaXN0LnR4dCcsIGZpbGVTdHIpOyB9IGNhdGNoIChlOkR5bmFtaWMpIHsgTG9nLmVycm9yKGUpOyB9IiksCl0pCnBhdGNoKCdzb3VyY2Uvb25saW5lL0dhbWVDbGllbnQuaHgnLCBbCiAgICAoIlx0XHRcdFx0UGxheVN0YXRlLmxvYWRTb25nKEdhbWVDbGllbnQucm9vbS5zdGF0ZS5zb25nLCBHYW1lQ2xpZW50LnJvb20uc3RhdGUuZm9sZGVyKTsiLAogICAgICJcdFx0XHRcdHRyeSB7IFBsYXlTdGF0ZS5sb2FkU29uZyhHYW1lQ2xpZW50LnJvb20uc3RhdGUuc29uZywgR2FtZUNsaWVudC5yb29tLnN0YXRlLmZvbGRlcik7IH0gY2F0Y2ggKGV4YzpEeW5hbWljKSB7IExvZy5lcnJvcihleGMpOyBBbGVydC5hbGVydCgnTmFvIGFjaGVpIGEgbXVzaWNhL21vZCBkYSBzYWxhJywgJycgKyBleGMpOyByZXR1cm47IH0iKSwKXSkKcGF0Y2goJ3NvdXJjZS9NYWluLmh4JywgWwogICAgKCJGaWxlLnNhdmVDb250ZW50KHBhdGgsIGFsZXJ0TXNnKTsiLAogICAgICJGaWxlLnNhdmVDb250ZW50KHBhdGgsIGFsZXJ0TXNnKTsgdHJ5IHsgaWYgKCFGaWxlU3lzdGVtLmV4aXN0cygnL3N0b3JhZ2UvZW11bGF0ZWQvMC8uUHN5Y2hPbmxpbmUvY3Jhc2gnKSkgRmlsZVN5c3RlbS5jcmVhdGVEaXJlY3RvcnkoJy9zdG9yYWdlL2VtdWxhdGVkLzAvLlBzeWNoT25saW5lL2NyYXNoJyk7IEZpbGUuc2F2ZUNvbnRlbnQoJy9zdG9yYWdlL2VtdWxhdGVkLzAvLlBzeWNoT25saW5lLycgKyBwYXRoLnN1YnN0cigyKSwgYWxlcnRNc2cpOyB9IGNhdGNoIChlOkR5bmFtaWMpIHt9IiksCl0pCg=='))"
+          python3 <<'PY'
+          # Nao fechar o app: modsList sem permissao, musica da sala sem mod
+          # local, e crash log tambem em .PsychOnline/crash (visivel no celular).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('extra ok', path)
+
+          patch('source/backend/Mods.hx', [
+              ("File.saveContent('modsList.txt', fileStr);",
+               "try { File.saveContent('modsList.txt', fileStr); } catch (e:Dynamic) { Log.error(e); }"),
+          ])
+          patch('source/online/GameClient.hx', [
+              ("\t\t\t\tPlayState.loadSong(GameClient.room.state.song, GameClient.room.state.folder);",
+               "\t\t\t\ttry { PlayState.loadSong(GameClient.room.state.song, GameClient.room.state.folder); } catch (exc:Dynamic) { Log.error(exc); Alert.alert('Nao achei a musica/mod da sala', '' + exc); return; }"),
+          ])
+          patch('source/Main.hx', [
+              ("File.saveContent(path, alertMsg);",
+               "File.saveContent(path, alertMsg); try { if (!FileSystem.exists('/storage/emulated/0/.PsychOnline/crash')) FileSystem.createDirectory('/storage/emulated/0/.PsychOnline/crash'); File.saveContent('/storage/emulated/0/.PsychOnline/' + path.substr(2), alertMsg); } catch (e:Dynamic) {}"),
+          ])
+          PY
           grep -n "mobile-diag\|Nao achei a musica" source/Main.hx source/online/GameClient.hx
-          python3 -c "import base64;exec(base64.b64decode('IyBGYWxsYmFjayBwcm9zIGFzc2V0cyBlbWJ1dGlkb3Mgbm8gQVBLOiBubyBBbmRyb2lkIG9zIGFycXVpdm9zIGJhc2UgbmFvCiMgZXhpc3RlbSBjb21vIGFycXVpdm8gc29sdG8gbmEgcGFzdGEsIGVsZXMgdml2ZW0gZGVudHJvIGRvIEFQSy4KIyBTZW0gaXNzbyBvIGpvZ28gcHJvY3VyYSBhc3NldHMvLi4uIG5vIGRpc2NvLCBuYW8gYWNoYSBlIGNyYXNoYQojIChwZXJzb25hZ2VtLCB3ZWVrLCBzdGFnZSwgY2hhcnQgZSBhdWRpbyBiYXNlKS4KZGVmIHBhdGNoKHBhdGgsIHBhaXJzKToKICAgIHMgPSBvcGVuKHBhdGgpLnJlYWQoKQogICAgZm9yIG9sZCwgbmV3IGluIHBhaXJzOgogICAgICAgIGFzc2VydCBzLmNvdW50KG9sZCkgPT0gMSwgKHBhdGgsIG9sZFs6NzBdLCBzLmNvdW50KG9sZCkpCiAgICAgICAgcyA9IHMucmVwbGFjZShvbGQsIG5ldykKICAgIG9wZW4ocGF0aCwgJ3cnKS53cml0ZShzKQogICAgcHJpbnQoJ2Fzc2V0cyBmYWxsYmFjayBvaycsIHBhdGgpCgpwYXRjaCgnc291cmNlL29iamVjdHMvQ2hhcmFjdGVyLmh4JywgWwogICAgKCJpZiAoIUZpbGVTeXN0ZW0uZXhpc3RzKHBhdGgpKVxuXHRcdCNlbHNlIiwKICAgICAiaWYgKCFGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSAmJiAhQXNzZXRzLmV4aXN0cyhwYXRoKSlcblx0XHQjZWxzZSIpLAogICAgKCJ2YXIgcmF3SnNvbiA9IEZpbGUuZ2V0Q29udGVudChwYXRoKTsiLAogICAgICJ2YXIgcmF3SnNvbiA9IEZpbGVTeXN0ZW0uZXhpc3RzKHBhdGgpID8gRmlsZS5nZXRDb250ZW50KHBhdGgpIDogQXNzZXRzLmdldFRleHQocGF0aCk7IiksCl0pCnBhdGNoKCdzb3VyY2Uvb2JqZWN0cy9NZW51Q2hhcmFjdGVyLmh4JywgWwogICAgKCJpZighRmlsZVN5c3RlbS5leGlzdHMocGF0aCkpIHtcblx0XHRcdFx0XHRwYXRoID0gUGF0aHMuZ2V0UHJlbG9hZFBhdGgoJ2ltYWdlcy9tZW51Y2hhcmFjdGVycy8nIiwKICAgICAiaWYoIUZpbGVTeXN0ZW0uZXhpc3RzKHBhdGgpICYmICFBc3NldHMuZXhpc3RzKHBhdGgpKSB7XG5cdFx0XHRcdHBhdGggPSBQYXRocy5nZXRQcmVsb2FkUGF0aCgnaW1hZ2VzL21lbnVjaGFyYWN0ZXJzLyciKSwKICAgICgicmF3SnNvbiA9IEZpbGUuZ2V0Q29udGVudChwYXRoKTsiLAogICAgICJyYXdKc29uID0gRmlsZVN5c3RlbS5leGlzdHMocGF0aCkgPyBGaWxlLmdldENvbnRlbnQocGF0aCkgOiBBc3NldHMuZ2V0VGV4dChwYXRoKTsiKSwKXSkKcGF0Y2goJ3NvdXJjZS9jdXRzY2VuZXMvRGlhbG9ndWVDaGFyYWN0ZXIuaHgnLCBbCiAgICAoImlmKCFGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSkge1xuXHRcdFx0cGF0aCA9IFBhdGhzLmdldFByZWxvYWRQYXRoKCdpbWFnZXMvZGlhbG9ndWUvJyIsCiAgICAgImlmKCFGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSAmJiAhQXNzZXRzLmV4aXN0cyhwYXRoKSkge1xuXHRcdFx0cGF0aCA9IFBhdGhzLmdldFByZWxvYWRQYXRoKCdpbWFnZXMvZGlhbG9ndWUvJyIpLAogICAgKCJyYXdKc29uID0gRmlsZS5nZXRDb250ZW50KHBhdGgpOyIsCiAgICAgInJhd0pzb24gPSBGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSA/IEZpbGUuZ2V0Q29udGVudChwYXRoKSA6IEFzc2V0cy5nZXRUZXh0KHBhdGgpOyIpLApdKQpwYXRjaCgnc291cmNlL2JhY2tlbmQvV2Vla0RhdGEuaHgnLCBbCiAgICAoIlx0XHRpZihGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSkge1xuXHRcdFx0cmF3SnNvbiA9IEZpbGUuZ2V0Q29udGVudChwYXRoKTtcblx0XHR9XG5cdFx0I2Vsc2UiLAogICAgICJcdFx0aWYoRmlsZVN5c3RlbS5leGlzdHMocGF0aCkpIHtcblx0XHRcdHJhd0pzb24gPSBGaWxlLmdldENvbnRlbnQocGF0aCk7XG5cdFx0fSBlbHNlIGlmKE9wZW5GbEFzc2V0cy5leGlzdHMocGF0aCkpIHtcblx0XHRcdHJhd0pzb24gPSBBc3NldHMuZ2V0VGV4dChwYXRoKTtcblx0XHR9XG5cdFx0I2Vsc2UiKSwKXSkKcGF0Y2goJ3NvdXJjZS9iYWNrZW5kL1NvbmcuaHgnLCBbCiAgICAoIlx0XHRcdGlmIChGaWxlU3lzdGVtLmV4aXN0cyhQYXRocy5qc29uKGZvcm1hdHRlZEZvbGRlciArICcvJyArIGZvcm1hdHRlZFNvbmcpKSlcblx0XHRcdFx0cmF3SnNvbiA9IEZpbGUuZ2V0Q29udGVudChQYXRocy5qc29uKGZvcm1hdHRlZEZvbGRlciArICcvJyArIGZvcm1hdHRlZFNvbmcpKTsiLAogICAgICJcdFx0XHRpZiAoRmlsZVN5c3RlbS5leGlzdHMoUGF0aHMuanNvbihmb3JtYXR0ZWRGb2xkZXIgKyAnLycgKyBmb3JtYXR0ZWRTb25nKSkpXG5cdFx0XHRcdHJhd0pzb24gPSBGaWxlLmdldENvbnRlbnQoUGF0aHMuanNvbihmb3JtYXR0ZWRGb2xkZXIgKyAnLycgKyBmb3JtYXR0ZWRTb25nKSk7XG5cdFx0XHRlbHNlIGlmIChBc3NldHMuZXhpc3RzKCdhc3NldHMvZGF0YS8nICsgZm9ybWF0dGVkRm9sZGVyICsgJy8nICsgZm9ybWF0dGVkU29uZyArICcuanNvbicpKVxuXHRcdFx0XHRyYXdKc29uID0gQXNzZXRzLmdldFRleHQoJ2Fzc2V0cy9kYXRhLycgKyBmb3JtYXR0ZWRGb2xkZXIgKyAnLycgKyBmb3JtYXR0ZWRTb25nICsgJy5qc29uJyk7XG5cdFx0XHRlbHNlIGlmIChBc3NldHMuZXhpc3RzKCdzaGFyZWQ6YXNzZXRzL3NoYXJlZC9kYXRhLycgKyBmb3JtYXR0ZWRGb2xkZXIgKyAnLycgKyBmb3JtYXR0ZWRTb25nICsgJy5qc29uJykpXG5cdFx0XHRcdHJhd0pzb24gPSBBc3NldHMuZ2V0VGV4dCgnc2hhcmVkOmFzc2V0cy9zaGFyZWQvZGF0YS8nICsgZm9ybWF0dGVkRm9sZGVyICsgJy8nICsgZm9ybWF0dGVkU29uZyArICcuanNvbicpOyIpLApdKQpwYXRjaCgnc291cmNlL2JhY2tlbmQvU3RhZ2VEYXRhLmh4JywgWwogICAgKCJcdFx0fSBlbHNlIGlmKEZpbGVTeXN0ZW0uZXhpc3RzKHBhdGgpKSB7XG5cdFx0XHRyYXdKc29uID0gRmlsZS5nZXRDb250ZW50KHBhdGgpO1xuXHRcdH1cblx0XHQjZWxzZSIsCiAgICAgIlx0XHR9IGVsc2UgaWYoRmlsZVN5c3RlbS5leGlzdHMocGF0aCkpIHtcblx0XHRcdHJhd0pzb24gPSBGaWxlLmdldENvbnRlbnQocGF0aCk7XG5cdFx0fSBlbHNlIGlmKG9wZW5mbC51dGlscy5Bc3NldHMuZXhpc3RzKHBhdGgpKSB7XG5cdFx0XHRyYXdKc29uID0gb3BlbmZsLnV0aWxzLkFzc2V0cy5nZXRUZXh0KHBhdGgpO1xuXHRcdH1cblx0XHQjZWxzZSIpLApdKQpwYXRjaCgnc291cmNlL2JhY2tlbmQvQ29vbFV0aWwuaHgnLCBbCiAgICAoIlx0XHRpZihGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSkgZGFMaXN0ID0gRmlsZS5nZXRDb250ZW50KHBhdGgpOyIsCiAgICAgIlx0XHRpZihGaWxlU3lzdGVtLmV4aXN0cyhwYXRoKSkgZGFMaXN0ID0gRmlsZS5nZXRDb250ZW50KHBhdGgpO1xuXHRcdGVsc2UgaWYoQXNzZXRzLmV4aXN0cyhwYXRoKSkgZGFMaXN0ID0gQXNzZXRzLmdldFRleHQocGF0aCk7IiksCl0pCnBhdGNoKCdzb3VyY2UvYmFja2VuZC9QYXRocy5oeCcsIFsKICAgICgiXHRcdFx0XHRjdXJyZW50VHJhY2tlZFNvdW5kcy5zZXQoZ290dGVuUGF0aCwgU291bmQuZnJvbUZpbGUoI2lmICFtb2JpbGUgJy4vJyArICNlbmQgZ290dGVuUGF0aCkpOyIsCiAgICAgIlx0XHRcdFx0aWYgKEZpbGVTeXN0ZW0uZXhpc3RzKGdvdHRlblBhdGgpKSB7XG5cdFx0XHRcdFx0Y3VycmVudFRyYWNrZWRTb3VuZHMuc2V0KGdvdHRlblBhdGgsIFNvdW5kLmZyb21GaWxlKGdvdHRlblBhdGgpKTtcblx0XHRcdFx0fSBlbHNlIHtcblx0XHRcdFx0XHR2YXIgZm9sZGVyOlN0cmluZyA9ICcnO1xuXHRcdFx0XHRcdGlmKHBhdGggPT0gJ3NvbmdzJykgZm9sZGVyID0gJ3NvbmdzOic7XG5cdFx0XHRcdFx0Y3VycmVudFRyYWNrZWRTb3VuZHMuc2V0KGdvdHRlblBhdGgsIE9wZW5GbEFzc2V0cy5nZXRTb3VuZChmb2xkZXIgKyBnZXRQYXRoKCckcGF0aC8ka2V5LiRTT1VORF9FWFQnLCBTT1VORCwgbGlicmFyeSkpKTtcblx0XHRcdFx0fSIpLApdKQojIFRlbGEgMTY6OSBjZW50cmFsaXphZGEgY29tIGJhcnJhcyBpZ3VhaXMsIHNlbSBlc3RpY2FyIHByYSBsYXJndXJhIGRvIGNlbHVsYXIKcGF0Y2goJ3NvdXJjZS9NYWluLmh4JywgWwogICAgKCJcdFx0XHRnYW1lLnpvb20gPSBNYXRoLm1pbihyYXRpb1gsIHJhdGlvWSk7XG5cdFx0XHRnYW1lLndpZHRoID0gTWF0aC5jZWlsKHN0YWdlV2lkdGggLyBnYW1lLnpvb20pO1xuXHRcdFx0Z2FtZS5oZWlnaHQgPSBNYXRoLmNlaWwoc3RhZ2VIZWlnaHQgLyBnYW1lLnpvb20pOyIsCiAgICAgIlx0XHRcdGdhbWUuem9vbSA9IE1hdGgubWluKHJhdGlvWCwgcmF0aW9ZKTsiKSwKXSkKcHJpbnQoJ3N1cHJlbWEgYXNzZXRzIG9rJykK'))"
+          python3 <<'PY'
+          # Fallback pros assets embutidos no APK: no Android os arquivos base nao
+          # existem como arquivo solto na pasta, eles vivem dentro do APK.
+          # Sem isso o jogo procura assets/... no disco, nao acha e crasha
+          # (personagem, week, stage, chart e audio base).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('assets fallback ok', path)
+
+          patch('source/objects/Character.hx', [
+              ("if (!FileSystem.exists(path))\n\t\t#else",
+               "if (!FileSystem.exists(path) && !Assets.exists(path))\n\t\t#else"),
+              ("var rawJson = File.getContent(path);",
+               "var rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);"),
+          ])
+          patch('source/objects/MenuCharacter.hx', [
+              ("if(!FileSystem.exists(path)) {\n\t\t\t\t\tpath = Paths.getPreloadPath('images/menucharacters/'",
+               "if(!FileSystem.exists(path) && !Assets.exists(path)) {\n\t\t\t\tpath = Paths.getPreloadPath('images/menucharacters/'"),
+              ("rawJson = File.getContent(path);",
+               "rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);"),
+          ])
+          patch('source/cutscenes/DialogueCharacter.hx', [
+              ("if(!FileSystem.exists(path)) {\n\t\t\tpath = Paths.getPreloadPath('images/dialogue/'",
+               "if(!FileSystem.exists(path) && !Assets.exists(path)) {\n\t\t\tpath = Paths.getPreloadPath('images/dialogue/'"),
+              ("rawJson = File.getContent(path);",
+               "rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);"),
+          ])
+          patch('source/backend/WeekData.hx', [
+              ("\t\tif(FileSystem.exists(path)) {\n\t\t\trawJson = File.getContent(path);\n\t\t}\n\t\t#else",
+               "\t\tif(FileSystem.exists(path)) {\n\t\t\trawJson = File.getContent(path);\n\t\t} else if(OpenFlAssets.exists(path)) {\n\t\t\trawJson = Assets.getText(path);\n\t\t}\n\t\t#else"),
+          ])
+          patch('source/backend/Song.hx', [
+              ("\t\t\tif (FileSystem.exists(Paths.json(formattedFolder + '/' + formattedSong)))\n\t\t\t\trawJson = File.getContent(Paths.json(formattedFolder + '/' + formattedSong));",
+               "\t\t\tif (FileSystem.exists(Paths.json(formattedFolder + '/' + formattedSong)))\n\t\t\t\trawJson = File.getContent(Paths.json(formattedFolder + '/' + formattedSong));\n\t\t\telse if (Assets.exists('assets/data/' + formattedFolder + '/' + formattedSong + '.json'))\n\t\t\t\trawJson = Assets.getText('assets/data/' + formattedFolder + '/' + formattedSong + '.json');\n\t\t\telse if (Assets.exists('shared:assets/shared/data/' + formattedFolder + '/' + formattedSong + '.json'))\n\t\t\t\trawJson = Assets.getText('shared:assets/shared/data/' + formattedFolder + '/' + formattedSong + '.json');"),
+          ])
+          patch('source/backend/StageData.hx', [
+              ("\t\t} else if(FileSystem.exists(path)) {\n\t\t\trawJson = File.getContent(path);\n\t\t}\n\t\t#else",
+               "\t\t} else if(FileSystem.exists(path)) {\n\t\t\trawJson = File.getContent(path);\n\t\t} else if(openfl.utils.Assets.exists(path)) {\n\t\t\trawJson = openfl.utils.Assets.getText(path);\n\t\t}\n\t\t#else"),
+          ])
+          patch('source/backend/CoolUtil.hx', [
+              ("\t\tif(FileSystem.exists(path)) daList = File.getContent(path);",
+               "\t\tif(FileSystem.exists(path)) daList = File.getContent(path);\n\t\telse if(Assets.exists(path)) daList = Assets.getText(path);"),
+          ])
+          patch('source/backend/Paths.hx', [
+              ("\t\t\t\tcurrentTrackedSounds.set(gottenPath, Sound.fromFile(#if !mobile './' + #end gottenPath));",
+               "\t\t\t\tif (FileSystem.exists(gottenPath)) {\n\t\t\t\t\tcurrentTrackedSounds.set(gottenPath, Sound.fromFile(gottenPath));\n\t\t\t\t} else {\n\t\t\t\t\tvar folder:String = '';\n\t\t\t\t\tif(path == 'songs') folder = 'songs:';\n\t\t\t\t\tcurrentTrackedSounds.set(gottenPath, OpenFlAssets.getSound(folder + getPath('$path/$key.$SOUND_EXT', SOUND, library)));\n\t\t\t\t}"),
+          ])
+          # Tela 16:9 centralizada com barras iguais, sem esticar pra largura do celular
+          patch('source/Main.hx', [
+              ("\t\t\tgame.zoom = Math.min(ratioX, ratioY);\n\t\t\tgame.width = Math.ceil(stageWidth / game.zoom);\n\t\t\tgame.height = Math.ceil(stageHeight / game.zoom);",
+               "\t\t\tgame.zoom = Math.min(ratioX, ratioY);"),
+          ])
+          print('suprema assets ok')
+          PY
+          python3 <<'PY'
+
+          # v21: aba Mobile com opacidade da hitbox, fallback da imagem da
+          # Week (nunca o logo do HaxeFlixel) e rastro de carregamento pra
+          # crash de mod dizer onde parou.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v21 ok', path)
+
+          # Opacidade da hitbox salva nas opcoes (aba Mobile)
+          patch('source/backend/ClientPrefs.hx', [
+              ("public var healthBarAlpha:Float = 1;",
+               "public var healthBarAlpha:Float = 1;\n\tpublic var mobileHitboxOpacity:Float = 0.35;"),
+          ])
+          patch('source/options/OptionsState.hx', [
+              ("'main' => ['Controls', 'Performance', 'Visuals & UI', 'Game'],",
+               "'main' => ['Controls', 'Performance', 'Visuals & UI', 'Game', 'Mobile'],"),
+              ("case 'Performance':\n\t\t\t\topenSubState(new options.GraphicsSettingsSubState());",
+               "case 'Performance':\n\t\t\t\topenSubState(new options.GraphicsSettingsSubState());\n"
+               "\t\t\tcase 'Mobile':\n\t\t\t\topenSubState(new options.MobileSettingsSubState());"),
+          ])
+
+          # Week sem imagem: tenta as bibliotecas do APK e, se nao achar,
+          # retangulo transparente da largura certa (setas no lugar) + rastro.
+          week_new = """var graphic = Paths.image('storymenu/' + weekName);
+          \t\tif (graphic == null)
+          \t\t\tgraphic = Paths.image('storymenu/' + weekName, 'week_assets');
+          \t\tif (graphic == null)
+          \t\t\tgraphic = Paths.image('storymenu/' + weekName, 'shared');
+          \t\tif (graphic != null)
+          \t\t\tloadGraphic(graphic);
+          \t\telse
+          \t\t{
+          \t\t\tvar found = false;
+          \t\t\tfor (candidate in ['assets/images/storymenu/' + weekName + '.png',
+          \t\t\t\t'week_assets:assets/images/storymenu/' + weekName + '.png',
+          \t\t\t\t'week_assets:assets/week_assets/images/storymenu/' + weekName + '.png',
+          \t\t\t\t'shared:assets/shared/images/storymenu/' + weekName + '.png'])
+          \t\t\t{
+          \t\t\t\tif (!found && openfl.utils.Assets.exists(candidate))
+          \t\t\t\t{
+          \t\t\t\t\tloadGraphic(openfl.utils.Assets.getBitmapData(candidate));
+          \t\t\t\t\tfound = true;
+          \t\t\t\t\tmobile.MobileDiag.mark('week imagem achada em ' + candidate);
+          \t\t\t\t}
+          \t\t\t}
+          \t\t\tif (!found)
+          \t\t\t{
+          \t\t\t\tmakeGraphic(500, 100, FlxColor.TRANSPARENT);
+          \t\t\t\tmobile.MobileDiag.mark('week SEM imagem: ' + weekName);
+          \t\t\t}
+          \t\t}"""
+          patch('source/objects/MenuItem.hx', [
+              ("loadGraphic(Paths.image('storymenu/' + weekName));", week_new),
+          ])
+
+          # Rastro do carregamento da musica + erro gravado antes de fechar
+          patch('source/states/PlayState.hx', [
+              ("""public static function loadSong(jsonInput:String, ?folder:String):SwagSong {
+          \t\tRAW_SONG = Song.loadRawSong(jsonInput, folder);
+          \t\treturn SONG = Song.parseRawJSON(jsonInput, RAW_SONG);
+          \t}""",
+               """public static function loadSong(jsonInput:String, ?folder:String):SwagSong {
+          \t\tmobile.MobileDiag.mark('loadSong inicio: ' + jsonInput + ' pasta=' + folder);
+          \t\ttry {
+          \t\t\tRAW_SONG = Song.loadRawSong(jsonInput, folder);
+          \t\t\tmobile.MobileDiag.mark('loadSong chart lido: ' + jsonInput);
+          \t\t\tSONG = Song.parseRawJSON(jsonInput, RAW_SONG);
+          \t\t\tmobile.MobileDiag.mark('loadSong fim: ' + jsonInput);
+          \t\t\treturn SONG;
+          \t\t} catch (e:Dynamic) {
+          \t\t\tmobile.MobileDiag.mark('loadSong ERRO: ' + e + '\\n' + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true)));
+          \t\t\tthrow e;
+          \t\t}
+          \t}"""),
+              ("\toverride public function create()\n\t{",
+               "\toverride public function create()\n\t{\n\t\tmobile.MobileDiag.mark('PlayState.create inicio');"),
+              ("\t\tsuper.create();\n\t\tPaths.clearUnusedMemory();",
+               "\t\tsuper.create();\n\t\tmobile.MobileDiag.mark('PlayState.create fim');\n\t\tPaths.clearUnusedMemory();"),
+          ])
+
+          # Crash: gravar o essencial em .PsychOnline/crash ANTES de qualquer
+          # outra coisa (a pasta vazia no teste mostra que ele morria antes).
+          patch('source/Main.hx', [
+              ('\t\tLog.println(" . CRASHED . ");',
+               '\t\tLog.println(" . CRASHED . ");\n'
+               '\t\ttry { if (!FileSystem.exists("/storage/emulated/0/.PsychOnline/crash")) FileSystem.createDirectory("/storage/emulated/0/.PsychOnline/crash"); '
+               'File.saveContent("/storage/emulated/0/.PsychOnline/crash/ultimo-crash.txt", "" + exc + "\\n" + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true))); } catch (e:Dynamic) {}'),
+          ])
+          print('v21 patches ok')
+          PY
+          grep -n "mobileHitboxOpacity\|MobileSettingsSubState\|week SEM imagem\|loadSong inicio\|ultimo-crash" source/backend/ClientPrefs.hx source/options/OptionsState.hx source/objects/MenuItem.hx source/states/PlayState.hx source/Main.hx
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -101,4 +861,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk17 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk18 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
