@@ -437,19 +437,23 @@ jobs:
           			// Skin do port antigo, mas SO aparece quando aperta (pedido do
           			// Carlos: nada de faixa colorida parada na tela). A area de
           			// toque existe sempre com alfa 0.01, invisivel na pratica.
-          			lane.graphics.beginFill(color, 0.01);
+          			lane.graphics.beginFill(0x000000, 0.01);
           			lane.graphics.drawRect(0, 0, laneW, h);
           			lane.graphics.endFill();
           			var overlay = new Sprite();
-          			var showAlpha = opacity < 0.05 ? 0.05 : opacity;
+          			// v25: cor SUAVE e so na faixa apertada. A v24 pintava a
+          			// faixa inteira saturada com borda branca (video do Carlos:
+          			// verde/vermelho ocupando metade da tela). Agora o brilho
+          			// e um veu leve recuado das bordas + barra fina embaixo.
+          			var showAlpha = opacity * 0.45;
+          			if (showAlpha > 0.16) showAlpha = 0.16;
+          			if (showAlpha < 0.03) showAlpha = 0.03;
           			overlay.graphics.beginFill(color, showAlpha);
-          			overlay.graphics.drawRect(0, 0, laneW, h);
+          			overlay.graphics.drawRect(6, 6, laneW - 12, h - 12);
           			overlay.graphics.endFill();
-          			overlay.graphics.lineStyle(3, 0xFFFFFF, 0.8);
-          			overlay.graphics.drawRect(2, 2, laneW - 4, h - 4);
           			// barra embaixo, igual ao visual de hitbox do port antigo
-          			overlay.graphics.beginFill(color, 0.9);
-          			overlay.graphics.drawRect(0, h - 14, laneW, 14);
+          			overlay.graphics.beginFill(color, 0.55);
+          			overlay.graphics.drawRect(6, h - 16, laneW - 12, 10);
           			overlay.graphics.endFill();
           			overlay.mouseEnabled = false;
           			overlay.mouseChildren = false;
@@ -459,23 +463,20 @@ jobs:
           			lane.x = x;
           			lane.y = y;
           			lane.mouseChildren = false;
+          			// v25: quem aperta/solta a faixa e SO o rastreio do stage
+          			// (onTouchStage/onTouchEndStage, por touchPointID). A faixa
+          			// em si so consome o evento: contar o toque aqui tambem
+          			// fazia a contagem dobrar e a faixa antiga ficar segurada
+          			// ao deslizar o dedo (nota respondendo mal no teste v24).
           			var downTouch = function(e:Event)
           			{
           				e.stopPropagation();
           				lastTouchMs = Date.now().getTime();
-          				mobile.MobileInput.set(id, true);
-          				setLaneVisual(id, true);
-          				if (code >= 0)
-          					press(code);
           			};
           			var upTouch = function(e:Event)
           			{
           				e.stopPropagation();
           				lastTouchMs = Date.now().getTime();
-          				mobile.MobileInput.set(id, false);
-          				setLaneVisual(id, false);
-          				if (code >= 0)
-          					release(code);
           			};
           			// mouse sintetico do toque nao aperta de novo (senao a nota
           			// fica segurada depois de soltar); mouse de verdade aperta.
@@ -846,6 +847,12 @@ jobs:
           			'percent');
           		addOption(option);
 
+          		var luaOption:Option = new Option('Lua Scripts (Mods)',
+          			'Run .lua scripts from mods. OFF by default on mobile:\nthey crash the game while loading a mod song.\nThe song still plays without them.',
+          			'mobileLuaScripts',
+          			'bool');
+          		addOption(luaOption);
+
           		super();
           	}
           }
@@ -975,7 +982,7 @@ jobs:
           # Opacidade da hitbox salva nas opcoes (aba Mobile)
           patch('source/backend/ClientPrefs.hx', [
               ("public var healthBarAlpha:Float = 1;",
-               "public var healthBarAlpha:Float = 1;\n\tpublic var mobileHitboxOpacity:Float = 0.35;"),
+               "public var healthBarAlpha:Float = 1;\n\tpublic var mobileHitboxOpacity:Float = 0.35;\n\tpublic var mobileLuaScripts:Bool = false;"),
           ])
           patch('source/options/OptionsState.hx', [
               ("'main' => ['Controls', 'Performance', 'Visuals & UI', 'Game'],",
@@ -1259,6 +1266,54 @@ jobs:
           print('v24 patches ok')
           PY
           grep -n "LUAJIT_MODE_OFF\|lua inicio" source/psychlua/FunkinLua.hx
+          python3 <<'PY'
+          # v25: MOD nao carrega mesmo com LuaJIT desligado (teste v24).
+          # A task que para (restantes=26) e a dos scripts globais, e o
+          # crash e nativo: pode ser antes do setmode (newstate/openlibs)
+          # ou no doLua/loadfile. Em vez de apostar de novo, jogavel
+          # primeiro: no mobile o .lua e PULADO por padrao (a musica roda
+          # sem o script) e so roda se ligar "Lua Scripts (Mods)" na aba
+          # Mobile. call()/set() ja tratam lua == null devolvendo
+          # Function_Continue, entao pular no construtor nao quebra quem
+          # chama. O breadcrumb diz cada script pulado pelo nome.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v25 ok', path)
+
+          patch('source/psychlua/FunkinLua.hx', [
+              ("\tpublic function new(scriptName:String, ?skipPsychStuff:Bool = false) {\n\t\t#if LUA_ALLOWED\n\t\tlua = LuaL.newstate();",
+               "\tpublic function new(scriptName:String, ?skipPsychStuff:Bool = false) {\n"
+               "\t\tif (!ClientPrefs.data.mobileLuaScripts) {\n"
+               "\t\t\tmobile.MobileDiag.mark('lua pulado (mobile): ' + scriptName);\n"
+               "\t\t\tthis.scriptName = scriptName;\n"
+               "\t\t\tclosed = true;\n"
+               "\t\t\treturn;\n"
+               "\t\t}\n"
+               "\t\t#if LUA_ALLOWED\n\t\tlua = LuaL.newstate();"),
+          ])
+
+          # Login mantido (pedido do Carlos pra v25): o Auth.save ja grava
+          # na hora desde a v20, mas se save() for chamado antes do load()
+          # o savePath/saveData estao nulos e nada grava. Agora save()
+          # inicializa sozinho, grava peo_auth.json na hora do login e
+          # deixa rastro (sem token) no breadcrumb. Fechar o jogo de
+          # qualquer jeito nao desloga mais.
+          patch('source/online/network/Auth.hx', [
+              ("    public static function save(id:String, token:String) {\n\t\tsaveData.id = authID = id;",
+               "    public static function save(id:String, token:String) {\n"
+               "\t\tif (savePath == null) savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';\n"
+               "\t\tif (saveData == null) saveData = {id: null, token: null};\n"
+               "\t\tsaveData.id = authID = id;"),
+              ("File.saveContent(savePath, Json.stringify(saveData)); }",
+               "File.saveContent(savePath, Json.stringify(saveData)); mobile.MobileDiag.mark('login salvo na hora'); }"),
+          ])
+          print('v25 patches ok')
+          PY
+          grep -n "lua pulado\|mobileLuaScripts\|login salvo" source/psychlua/FunkinLua.hx source/backend/ClientPrefs.hx source/online/network/Auth.hx source/options/MobileSettingsSubState.hx
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1302,4 +1357,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk21 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk22 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
