@@ -256,22 +256,34 @@ jobs:
           		return "default";
           	}
 
-          	// cx/cy = centro no layout 1280x720; lado direito ancora na borda
-          	function btn(cx:Float, cy:Float, label:String, codes:Array<Int>, ?r:Float):Void
+          	// Retangulo onde o jogo 1280x720 esta desenhado na tela do celular
+          	// (centralizado, barras pretas iguais dos lados). HUD e hitbox
+          	// ficam dentro dele, nunca nas barras.
+          	function gameRect():Dynamic
           	{
           		var w:Float = stage.stageWidth;
           		var h:Float = stage.stageHeight;
-          		var u:Float = h / 720;
+          		var u:Float = Math.min(w / 1280, h / 720);
+          		var gw:Float = 1280 * u;
+          		var gh:Float = 720 * u;
+          		return {x: (w - gw) / 2, y: (h - gh) / 2, w: gw, h: gh, u: u};
+          	}
+
+          	// cx/cy = centro no layout 1280x720, mapeado pro retangulo do jogo
+          	function btn(cx:Float, cy:Float, label:String, codes:Array<Int>, ?r:Float):Void
+          	{
+          		var rect = gameRect();
+          		var u:Float = rect.u;
           		if (r == null)
           			r = 58;
-          		var x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;
+          		var x:Float = rect.x + cx * u;
           		var b = new Sprite();
           		b.graphics.lineStyle(3, 0xFFFFFF, 0.7);
           		b.graphics.beginFill(0x000000, 0.45);
           		b.graphics.drawCircle(0, 0, r * u);
           		b.graphics.endFill();
           		b.x = x;
-          		b.y = cy * u;
+          		b.y = rect.y + cy * u;
           		b.mouseChildren = false;
           		var t = new TextField();
           		var fs:Float = label.length > 2 ? r * 0.42 : r * 0.75;
@@ -385,9 +397,9 @@ jobs:
           		// cores do layout Default do port antigo
           		var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F];
           		var opacity = hitboxOpacity();
-          		var w:Float = stage.stageWidth;
-          		var h:Float = stage.stageHeight;
-          		var laneW:Float = w / keys;
+          		var rect = gameRect();
+          		var h:Float = rect.h;
+          		var laneW:Float = rect.w / keys;
           		for (i in 0...keys)
           		{
           			var code = codeFor(ids[i], i < fallbacks.length && keys == 4 ? fallbacks[i] : -1);
@@ -401,7 +413,8 @@ jobs:
           				lane.graphics.lineStyle(2, 0xFFFFFF, opacity + 0.25 > 1 ? 1 : opacity + 0.25);
           				lane.graphics.drawRect(1, 1, laneW - 2, h - 2);
           			}
-          			lane.x = i * laneW;
+          			lane.x = rect.x + i * laneW;
+          			lane.y = rect.y;
           			lane.mouseChildren = false;
           			var downTouch = function(e:Event)
           			{
@@ -448,6 +461,30 @@ jobs:
           		}
           	}
 
+          	// Toque em qualquer lugar da area do jogo = ENTER (aceitar partida
+          	// na sala online). Fica embaixo: os botoes por cima consomem antes.
+          	function tapToAccept():Void
+          	{
+          		var rect = gameRect();
+          		var layer = new Sprite();
+          		layer.graphics.beginFill(0x000000, 0.01);
+          		layer.graphics.drawRect(0, 0, rect.w, rect.h);
+          		layer.graphics.endFill();
+          		layer.x = rect.x;
+          		layer.y = rect.y;
+          		layer.mouseChildren = false;
+          		var down = function(e:Event) { e.stopPropagation(); press(13); };
+          		var up = function(e:Event) { e.stopPropagation(); release(13); };
+          		var eat = function(e:Event) e.stopPropagation();
+          		layer.addEventListener(TouchEvent.TOUCH_BEGIN, down);
+          		layer.addEventListener(TouchEvent.TOUCH_END, up);
+          		layer.addEventListener(TouchEvent.TOUCH_MOVE, eat);
+          		layer.addEventListener(MouseEvent.MOUSE_DOWN, down);
+          		layer.addEventListener(MouseEvent.MOUSE_UP, up);
+          		layer.addEventListener(MouseEvent.MOUSE_MOVE, eat);
+          		addChild(layer);
+          	}
+
           	function build(key:String):Void
           	{
           		removeChildren();
@@ -488,7 +525,9 @@ jobs:
           				btn(854, 534, "R", [82]);
           				btn(1214, 414, "F", [70]); // busca
           			case "room": // ONLINE_ROOM + DPad ONLINE_FULL (cantar com alt)
+          			tapToAccept(); // tocar na tela aceita a partida
           				dpad(128, 328);
+          			btn(1214, 654, "A", [13]); // accept ENTER
           				btn(969, 233, "ctrl", [17]);
           				btn(1093, 233, "taunt", [18, 84]); // ALT+T
           				btn(1217, 233, "alt", [18]);
@@ -818,6 +857,102 @@ jobs:
           print('v21 patches ok')
           PY
           grep -n "mobileHitboxOpacity\|MobileSettingsSubState\|week SEM imagem\|loadSong inicio\|ultimo-crash" source/backend/ClientPrefs.hx source/options/OptionsState.hx source/objects/MenuItem.hx source/states/PlayState.hx source/Main.hx
+          python3 <<'PY'
+
+          # v22: seletor de personagem lista os personagens base de dentro do
+          # APK (assets/characters nao existe como pasta no Android, entao o
+          # seletor pulava todos os base), rastro pos-PlayState.create e
+          # protecao pra countdown/startSong nao fecharem o app.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v22 ok', path)
+
+          skins_new = """var charFiles:Array<String> = [];
+          \t\t\tif (FileSystem.exists(characters))
+          \t\t\t\tcharFiles = FileSystem.readDirectory(characters);
+          \t\t\telse if (origin == null)
+          \t\t\t{
+          \t\t\t\ttry
+          \t\t\t\t{
+          \t\t\t\t\tfor (id in openfl.utils.Assets.list())
+          \t\t\t\t\t{
+          \t\t\t\t\t\tif (id.startsWith('assets/characters/'))
+          \t\t\t\t\t\t{
+          \t\t\t\t\t\t\tvar rest = id.substr(18);
+          \t\t\t\t\t\t\tif (rest.indexOf('/') < 0 && rest.endsWith('.json'))
+          \t\t\t\t\t\t\t\tcharFiles.push(rest);
+          \t\t\t\t\t\t}
+          \t\t\t\t\t}
+          \t\t\t\t}
+          \t\t\t\tcatch (e:Dynamic)
+          \t\t\t\t{
+          \t\t\t\t\tmobile.MobileDiag.mark('skins lista do APK erro: ' + e);
+          \t\t\t\t}
+          \t\t\t\tmobile.MobileDiag.mark('skins personagens base do APK: ' + charFiles.length);
+          \t\t\t}
+          \t\t\tif (charFiles.length == 0)
+          \t\t\t\tcontinue;
+          \t\t\tvar charExists = function(p:String):Bool
+          \t\t\t{
+          \t\t\t\treturn FileSystem.exists(p) || openfl.utils.Assets.exists(p);
+          \t\t\t};"""
+          patch('source/online/states/SkinsState.hx', [
+              ("// if characters/ folder doesn't exist--skip\n\t\t\tif (!FileSystem.exists(characters)) {\n\t\t\t\tcontinue;\n\t\t\t}",
+               skins_new),
+              ("for (file in FileSystem.readDirectory(characters)) {",
+               "for (file in charFiles) {"),
+              ("if (FileSystem.exists(Path.join([\n\t\t\t\t\tcharactersWeeks,\n\t\t\t\t\tcharacterName + \".json\"\n\t\t\t\t]))) {",
+               "if (charExists(charactersWeeks + characterName + '.json')) {"),
+              ("if (FileSystem.exists(Path.join([characters, '${cutCharName + opponentSuffix}.json']))) {",
+               "if (charExists(characters + cutCharName + opponentSuffix + '.json')) {"),
+              ("if (FileSystem.exists(Path.join([characters, '${cutCharName}.json']))) {",
+               "if (charExists(characters + cutCharName + '.json')) {"),
+              ("if (FileSystem.exists(Path.join([characters, '${cutCharName + rightSuffix}.json']))) {",
+               "if (charExists(characters + cutCharName + rightSuffix + '.json')) {"),
+          ])
+
+          # Crash tambem no breadcrumb (arquivo que ja provou gravar), antes
+          # de qualquer outra coisa do tratador.
+          patch('source/Main.hx', [
+              ('\t\tLog.println(" . CRASHED . ");',
+               '\t\tLog.println(" . CRASHED . ");\n'
+               '\t\tmobile.MobileDiag.mark("CRASH: " + exc + "\\n" + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true)));'),
+          ])
+
+          # Personagem sendo carregado entra no rastro (mod e seletor).
+          patch('source/objects/Character.hx', [
+              ("public static function getCharacterFile(character:String, ?instance:Character, ?nullOnFail:Bool = false):CharacterFile {\n\t\tvar characterPath",
+               "public static function getCharacterFile(character:String, ?instance:Character, ?nullOnFail:Bool = false):CharacterFile {\n\t\tmobile.MobileDiag.mark('personagem: ' + character);\n\t\tvar characterPath"),
+          ])
+
+          # Depois do PlayState.create fim, o proximo passo e countdown e
+          # startSong (scripts/audio do mod). Rastro + nao fechar o app:
+          # se der excecao, grava, avisa e volta pro freeplay.
+          patch('source/states/PlayState.hx', [
+              ("\tpublic function startCountdown()\n\t{",
+               "\tpublic function startCountdown()\n\t{\n"
+               "\t\tmobile.MobileDiag.mark('startCountdown inicio');\n"
+               "\t\ttry { return startCountdownMobile(); } catch (e:Dynamic) {\n"
+               "\t\t\tmobile.MobileDiag.mark('startCountdown ERRO: ' + e + '\\n' + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true)));\n"
+               "\t\t\ttry { FlxG.switchState(() -> new states.FreeplayState()); } catch (e2:Dynamic) {}\n"
+               "\t\t\treturn false;\n\t\t}\n\t}\n\n"
+               "\tfunction startCountdownMobile()\n\t{"),
+              ("\tfunction startSong():Void\n\t{\n\t\tstartingSong = false;",
+               "\tfunction startSong():Void\n\t{\n"
+               "\t\tmobile.MobileDiag.mark('startSong inicio');\n"
+               "\t\ttry { startSongMobile(); mobile.MobileDiag.mark('startSong fim'); } catch (e:Dynamic) {\n"
+               "\t\t\tmobile.MobileDiag.mark('startSong ERRO: ' + e + '\\n' + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true)));\n"
+               "\t\t\ttry { FlxG.switchState(() -> new states.FreeplayState()); } catch (e2:Dynamic) {}\n"
+               "\t\t}\n\t}\n\n"
+               "\tfunction startSongMobile():Void\n\t{\n\t\tstartingSong = false;"),
+          ])
+          print('v22 patches ok')
+          PY
+          grep -n "charFiles\|skins personagens\|CRASH:\|startCountdownMobile\|startSongMobile\|personagem:" source/online/states/SkinsState.hx source/Main.hx source/states/PlayState.hx source/objects/Character.hx
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -861,4 +996,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk18 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk19 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
