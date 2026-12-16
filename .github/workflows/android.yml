@@ -170,6 +170,9 @@ jobs:
           	var mouseHeld:Map<Int, Bool> = new Map();
           	var lastTouchMs:Float = 0;
           	var curLayout:String = "?";
+          	var laneIds:Array<String> = [];
+          	var laneOverlays:Map<String, Sprite> = new Map();
+          	var touchLane:Map<Int, String> = new Map();
 
           	public function new()
           	{
@@ -183,6 +186,14 @@ jobs:
           		try { Multitouch.inputMode = MultitouchInputMode.TOUCH_POINT; } catch (e:Dynamic) {}
           		addEventListener(Event.ENTER_FRAME, function(_) tick());
           		stage.addEventListener(Event.RESIZE, function(_) curLayout = "?");
+          		stage.addEventListener(Event.ACTIVATE, function(_) mobile.MobileDiag.mark("foco voltou"));
+          		stage.addEventListener(Event.DEACTIVATE, function(_) mobile.MobileDiag.mark("foco saiu"));
+          		// Toque rastreado pela posicao do dedo no stage: deslizar entre
+          		// faixas troca a tecla, dois polegares funcionam, e soltar fora
+          		// da faixa nao deixa a nota segurada (hitbox parcial da v23).
+          		stage.addEventListener(TouchEvent.TOUCH_BEGIN, onTouchStage, true);
+          		stage.addEventListener(TouchEvent.TOUCH_MOVE, onTouchStage, true);
+          		stage.addEventListener(TouchEvent.TOUCH_END, onTouchEndStage, true);
           	}
 
           	function tick():Void
@@ -407,6 +418,9 @@ jobs:
           		// cores do layout Default do port antigo
           		var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F];
           		var opacity = hitboxOpacity();
+          		laneIds = ids;
+          		laneOverlays = new Map();
+          		touchLane = new Map();
           		var rect = gameRect();
           		var laneW:Float = rect[2] / keys;
           		var h:Float = rect[3];
@@ -420,15 +434,28 @@ jobs:
           	function makeLane(id:String, code:Int, x:Float, y:Float, laneW:Float, h:Float, color:Int, opacity:Float):Void
           	{
           			var lane = new Sprite();
-          			// opacidade 0 continua tocavel: 0.01 e invisivel na pratica
-          			lane.graphics.beginFill(color, opacity < 0.01 ? 0.01 : opacity);
+          			// Skin do port antigo, mas SO aparece quando aperta (pedido do
+          			// Carlos: nada de faixa colorida parada na tela). A area de
+          			// toque existe sempre com alfa 0.01, invisivel na pratica.
+          			lane.graphics.beginFill(color, 0.01);
           			lane.graphics.drawRect(0, 0, laneW, h);
           			lane.graphics.endFill();
-          			if (opacity > 0)
-          			{
-          				lane.graphics.lineStyle(2, 0xFFFFFF, opacity + 0.25 > 1 ? 1 : opacity + 0.25);
-          				lane.graphics.drawRect(1, 1, laneW - 2, h - 2);
-          			}
+          			var overlay = new Sprite();
+          			var showAlpha = opacity < 0.05 ? 0.05 : opacity;
+          			overlay.graphics.beginFill(color, showAlpha);
+          			overlay.graphics.drawRect(0, 0, laneW, h);
+          			overlay.graphics.endFill();
+          			overlay.graphics.lineStyle(3, 0xFFFFFF, 0.8);
+          			overlay.graphics.drawRect(2, 2, laneW - 4, h - 4);
+          			// barra embaixo, igual ao visual de hitbox do port antigo
+          			overlay.graphics.beginFill(color, 0.9);
+          			overlay.graphics.drawRect(0, h - 14, laneW, 14);
+          			overlay.graphics.endFill();
+          			overlay.mouseEnabled = false;
+          			overlay.mouseChildren = false;
+          			overlay.visible = false;
+          			lane.addChild(overlay);
+          			laneOverlays.set(id, overlay);
           			lane.x = x;
           			lane.y = y;
           			lane.mouseChildren = false;
@@ -437,7 +464,7 @@ jobs:
           				e.stopPropagation();
           				lastTouchMs = Date.now().getTime();
           				mobile.MobileInput.set(id, true);
-          				lane.alpha = 1;
+          				setLaneVisual(id, true);
           				if (code >= 0)
           					press(code);
           			};
@@ -446,7 +473,7 @@ jobs:
           				e.stopPropagation();
           				lastTouchMs = Date.now().getTime();
           				mobile.MobileInput.set(id, false);
-          				lane.alpha = 0.75;
+          				setLaneVisual(id, false);
           				if (code >= 0)
           					release(code);
           			};
@@ -458,7 +485,7 @@ jobs:
           				if (Date.now().getTime() - lastTouchMs > 500)
           				{
           					mobile.MobileInput.set(id, true);
-          					lane.alpha = 1;
+          					setLaneVisual(id, true);
           					if (code >= 0)
           					{
           						mouseHeld.set(code, true);
@@ -472,7 +499,7 @@ jobs:
           				if (Date.now().getTime() - lastTouchMs > 500)
           				{
           					mobile.MobileInput.set(id, false);
-          					lane.alpha = 0.75;
+          					setLaneVisual(id, false);
           				}
           				if (code >= 0 && mouseHeld.exists(code))
           				{
@@ -490,6 +517,62 @@ jobs:
           			addChild(lane);
           	}
 
+          	function laneAt(stageX:Float, stageY:Float):String
+          	{
+          		if (curLayout.indexOf("play") != 0 || laneIds.length == 0)
+          			return null;
+          		var rect = gameRect();
+          		if (stageX < rect[0] || stageX >= rect[0] + rect[2] || stageY < rect[1] || stageY >= rect[1] + rect[3])
+          			return null;
+          		// canto dos botoes do topo (pause/chat/taunt) nao aperta faixa
+          		if (stageY < rect[1] + rect[3] * 0.16 && stageX > rect[0] + rect[2] * 0.72)
+          			return null;
+          		var i = Std.int((stageX - rect[0]) / (rect[2] / laneIds.length));
+          		if (i < 0) i = 0;
+          		if (i >= laneIds.length) i = laneIds.length - 1;
+          		return laneIds[i];
+          	}
+          
+          	function setLaneVisual(id:String, down:Bool):Void
+          	{
+          		var ov = laneOverlays.get(id);
+          		if (ov != null)
+          			ov.visible = down;
+          	}
+          
+          	function onTouchStage(e:TouchEvent):Void
+          	{
+          		lastTouchMs = Date.now().getTime();
+          		var id = laneAt(e.stageX, e.stageY);
+          		var old = touchLane.get(e.touchPointID);
+          		if (old == id)
+          			return;
+          		if (old != null)
+          		{
+          			mobile.MobileInput.set(old, false);
+          			setLaneVisual(old, false);
+          			touchLane.remove(e.touchPointID);
+          		}
+          		if (id != null)
+          		{
+          			touchLane.set(e.touchPointID, id);
+          			mobile.MobileInput.set(id, true);
+          			setLaneVisual(id, true);
+          		}
+          	}
+          
+          	function onTouchEndStage(e:TouchEvent):Void
+          	{
+          		lastTouchMs = Date.now().getTime();
+          		var old = touchLane.get(e.touchPointID);
+          		if (old != null)
+          		{
+          			mobile.MobileInput.set(old, false);
+          			setLaneVisual(old, false);
+          			touchLane.remove(e.touchPointID);
+          		}
+          	}
+          
           	function build(key:String):Void
           	{
           		removeChildren();
@@ -1130,6 +1213,52 @@ jobs:
           PY
           grep -n "MobileInput" source/backend/Controls.hx source/states/PlayState.hx source/mobile/TouchNav.hx | head -8
           grep -n "mobileHitboxOpacity\|MobileSettingsSubState\|week SEM imagem\|loadSong inicio\|ultimo-crash" source/backend/ClientPrefs.hx source/options/OptionsState.hx source/objects/MenuItem.hx source/states/PlayState.hx source/Main.hx
+          python3 <<'PY'
+          # v24: MOD nao carrega (breadcrumb 12:25/12:27): base vai de
+          # restantes=35 ate 1, mod para SEMPRE em restantes=26, sem linha
+          # de ERRO. Contando as preloadTasks na fonte, a task de
+          # restantes=26 e a 10a: SCRIPTS GLOBAIS do mod (scripts/*.lua via
+          # FunkinLua/LuaJIT nativo + *.hx). Musica base nao tem script de
+          # mod nessa pasta, por isso passa. Crash nativo/sem excecao Haxe
+          # = LuaJIT: no arm64 o JIT compila codigo executavel e o Android
+          # mata isso; a propria fonte tem a linha de desligar o JIT
+          # comentada no construtor do FunkinLua. v24 liga ela (interpretador
+          # puro, script roda igual, so sem compilar na hora) e marca cada
+          # script pelo nome no breadcrumb, antes e depois, pra se ainda
+          # cair a ultima linha dizer o arquivo exato.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v24 ok', path)
+
+          patch('source/psychlua/FunkinLua.hx', [
+              ("\t\t// LuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);",
+               "\t\tmobile.MobileDiag.mark('lua inicio: ' + scriptName);\n"
+               "\t\t// Android arm64: JIT do LuaJIT gera codigo executavel e o\n"
+               "\t\t// sistema mata o app (crash nativo ao carregar script de mod).\n"
+               "\t\t// Interpretador puro roda o mesmo script sem compilar.\n"
+               "\t\tLuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);"),
+              ("\t\tif (!skipPsychStuff)\n\t\t\tcall('onCreate', []);",
+               "\t\tmobile.MobileDiag.mark('lua ok: ' + scriptName);\n"
+               "\t\tif (!skipPsychStuff)\n\t\t\tcall('onCreate', []);"),
+          ])
+
+          # HScript global/de stage tambem marcado pelo nome
+          patch('source/states/PlayState.hx', [
+              ("public function initHScript(file:String):HScript\n\t{",
+               "public function initHScript(file:String):HScript\n\t{\n"
+               "\t\tmobile.MobileDiag.mark('hscript inicio: ' + file);"),
+          ])
+
+          # Teclado OTG conectando com o jogo aberto e reentrada em musica
+          # base: sem causa cravada na fonte ainda. Rastro de foco/resize
+          # no TouchNav pra ultima linha dizer o que aconteceu antes.
+          print('v24 patches ok')
+          PY
+          grep -n "LUAJIT_MODE_OFF\|lua inicio" source/psychlua/FunkinLua.hx
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1173,4 +1302,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk20 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk21 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
