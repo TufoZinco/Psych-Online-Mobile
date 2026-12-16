@@ -1546,6 +1546,131 @@ jobs:
           print('v27 patches ok')
           PY
           grep -n "imagem mod ok\|som mod ok\|modFolders ERRO\|personagem json" source/backend/Paths.hx source/objects/Character.hx | head -8
+          python3 <<'PY'
+          # v28 (teste v27 corrigida): jogo NEM ABRE, fecha na tela inicial.
+          # Regressao grave vs v25 (abria, mod vazio). Suspeitos do bloco
+          # v26/v27 executados ja na abertura: atlas/packer retornando null
+          # (quem chama nao espera null e derruba), imagem/som por BYTES
+          # pra TODO arquivo em disco (nao so mod) com mark gravando em
+          # arquivo a cada imagem/som/personagem/stage, e Auth concatenando
+          # applicationStorageDirectory (pode voltar nulo no Android).
+          # v28: volta ao comportamento da v25 nesses pontos - atlas como
+          # era, bytes SO pra arquivo de mod (mods/), sem mark de sucesso
+          # (so erro), fallback de personagem protegido, Auth sem concat
+          # com diretorio que pode ser nulo. Mantem: pular .lua (v25),
+          # busca em todos os mods em try/catch (v26/v27), midia de mod
+          # por bytes protegida (v27).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v28 ok', path)
+
+          patch('source/backend/Paths.hx', [
+              # imagem: bytes so pra mod; base volta ao fromFile da v25;
+              # sem mark de sucesso (gravava arquivo a cada imagem)
+              ("\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry {\n"
+               "\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok: ' + file);\n"
+               "\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\tbitmap = null;\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
+               "\t\t\t}\n"
+               "\t\t}",
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\tif (StringTools.startsWith(file, 'mods/')) {\n"
+               "\t\t\t\ttry {\n"
+               "\t\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\t\tbitmap = null;\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
+               "\t\t\t\t}\n"
+               "\t\t\t} else {\n"
+               "\t\t\t\tbitmap = BitmapData.fromFile(file);\n"
+               "\t\t\t}\n"
+               "\t\t}"),
+              # imagem assincrona: idem
+              ("\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry {\n"
+               "\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok (async): ' + file);\n"
+               "\t\t\t\treturn Future.withValue(bmp);\n"
+               "\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
+               "\t\t\t\treturn null;\n"
+               "\t\t\t}\n"
+               "\t\t}",
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\tif (StringTools.startsWith(file, 'mods/')) {\n"
+               "\t\t\t\ttry {\n"
+               "\t\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\t\treturn Future.withValue(bmp);\n"
+               "\t\t\t\t} catch (e:Dynamic) {\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
+               "\t\t\t\t\treturn null;\n"
+               "\t\t\t\t}\n"
+               "\t\t\t}\n"
+               "\t\t\treturn BitmapData.loadFromFile(file);\n"
+               "\t\t}"),
+              # som: bytes so pra mod; base volta ao Sound.fromFile da v25
+              ("var buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
+               "\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('som mod ok: ' + file);",
+               "if (StringTools.startsWith(file, 'mods/')) {\n"
+               "\t\t\t\t\t\tvar buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
+               "\t\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
+               "\t\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
+               "\t\t\t\t\t} else {\n"
+               "\t\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromFile(file));\n"
+               "\t\t\t\t\t}"),
+              # atlas/packer: null derrubava quem chama ja na abertura;
+              # volta EXATAMENTE a linha original (comportamento v25)
+              ("\t\tvar imgForAtlas = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
+               "\t\tif (imgForAtlas == null) { mobile.MobileDiag.mark('atlas sem imagem: ' + key); return null; }\n"
+               "\t\tvar frames = FlxAtlasFrames.fromSparrow(imgForAtlas, (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));",
+               "\t\tvar frames = FlxAtlasFrames.fromSparrow((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));"),
+              ("\t\tvar imgForPacker = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
+               "\t\tif (imgForPacker == null) { mobile.MobileDiag.mark('packer sem imagem: ' + key); return null; }\n"
+               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker(imgForPacker, (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));",
+               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));"),
+          ])
+
+          # Personagem: sem mark a cada load; fallback BF protegido
+          patch('source/objects/Character.hx', [
+              ("\t\tmobile.MobileDiag.mark('personagem json: ' + character + ' em ' + path);\n", ""),
+              ("\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
+               "\t\t\treturn cast Json.parse(Assets.getText(bfPath));",
+               "\t\t\ttry {\n"
+               "\t\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
+               "\t\t\t\treturn cast Json.parse(Assets.getText(bfPath));\n"
+               "\t\t\t} catch (e2:Dynamic) {\n"
+               "\t\t\t\tmobile.MobileDiag.mark('personagem fallback ERRO: ' + e2);\n"
+               "\t\t\t\treturn null;\n"
+               "\t\t\t}"),
+          ])
+
+          # Stage: sem mark a cada load
+          patch('source/backend/StageData.hx', [
+              ("\t\tmobile.MobileDiag.mark('stage json: ' + stage);\n", ""),
+          ])
+
+          # Auth: nunca concatenar applicationStorageDirectory (pode ser
+          # nulo no Android e derrubar na abertura); fallback e caminho
+          # relativo simples, dentro da pasta de trabalho (.PsychOnline)
+          p = 'source/online/network/Auth.hx'
+          s = open(p).read()
+          old = "catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; }"
+          assert s.count(old) == 2, s.count(old)
+          s = s.replace(old, "catch (e:Dynamic) { savePath = 'peo_auth.json'; }")
+          open(p, 'w').write(s)
+          print('v28 ok', p)
+          print('v28 patches ok')
+          PY
+          grep -n "imagem mod ERRO\|atlas sem imagem" source/backend/Paths.hx | head -4
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1589,4 +1714,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk24 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk25 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
