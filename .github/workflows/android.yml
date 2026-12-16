@@ -1314,6 +1314,110 @@ jobs:
           print('v25 patches ok')
           PY
           grep -n "lua pulado\|mobileLuaScripts\|login salvo" source/psychlua/FunkinLua.hx source/backend/ClientPrefs.hx source/online/network/Auth.hx source/options/MobileSettingsSubState.hx
+          python3 <<'PY'
+          # v26 (teste v25): musica de mod ABRE (pular .lua funcionou), mas
+          # sprites faltando e cenario preto; login nao salva; hitbox ruim.
+          # Assets do mod: modFolders so olhava mods/<modAtual>/ e mods globais.
+          # Se o mod atual nao bate (online/downloader) ou o mod usa a estrutura
+          # mods/<mod>/assets/... (Psych 1.0), personagem/stage/imagem somem e
+          # o cenario fica preto, mesmo com o chart abrindo. Agora, se nao achar
+          # no lugar esperado, procura em TODOS os mods instalados e na variante
+          # assets/ antes de desistir. Imagem/som de mod tambem vao por caminho
+          # absoluto (cwd = .PsychOnline), nao relativo, e sprite que faltar
+          # deixa rastro com o caminho procurado no breadcrumb.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v26 ok', path)
+
+          patch('source/backend/Paths.hx', [
+              ("\t\treturn 'mods/' + key;\n\t}\n\t#end",
+               "\t\t// v26: ultimo recurso antes de desistir - variante assets/\n"
+               "\t\t// do mod atual e qualquer mod instalado (estrutura 1.0 ou\n"
+               "\t\t// mod atual diferente do da musica).\n"
+               "\t\tif(modDirectory != null && modDirectory.length > 0) {\n"
+               "\t\t\tvar alt:String = mods(modDirectory + '/assets/' + key);\n"
+               "\t\t\tif(FileSystem.exists(alt)) return alt;\n"
+               "\t\t}\n"
+               "\t\tfor(mod in Mods.getModDirectories()) {\n"
+               "\t\t\tvar cand:String = mods(mod + '/' + key);\n"
+               "\t\t\tif(FileSystem.exists(cand)) return cand;\n"
+               "\t\t\tvar candAlt:String = mods(mod + '/assets/' + key);\n"
+               "\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n"
+               "\t\t}\n"
+               "\t\treturn 'mods/' + key;\n\t}\n\t#end"),
+              ("\t\telse if (FileSystem.exists(file))\n\t\t\tbitmap = BitmapData.fromFile(file);",
+               "\t\telse if (FileSystem.exists(file))\n"
+               "\t\t\tbitmap = BitmapData.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);"),
+              ("\t\telse if (FileSystem.exists(file))\n\t\t\treturn BitmapData.loadFromFile(file);",
+               "\t\telse if (FileSystem.exists(file))\n"
+               "\t\t\treturn BitmapData.loadFromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);"),
+              ("currentTrackedSounds.set(file, Sound.fromFile(file));",
+               "currentTrackedSounds.set(file, Sound.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file));"),
+              ("\t\t\treturn bitmapToGraphic(file, bitmap);\n\t\t}\n\n\t\t//STOP FUCKING USING TRACE ITS CPU HEAVY\n\t\tif (lastImageErrorFile != file && ClientPrefs.isDebug()) {",
+               "\t\t\treturn bitmapToGraphic(file, bitmap);\n\t\t}\n\n\t\tif (lastImageErrorFile != file)\n"
+               "\t\t\tmobile.MobileDiag.mark('sprite faltando: ' + file + ' mod=' + Mods.currentModDirectory + ' cwd=' + Sys.getCwd());\n"
+               "\t\tif (lastImageErrorFile != file && ClientPrefs.isDebug()) {"),
+          ])
+
+          # Login: applicationStorageDirectory no Android pode voltar vazio ou
+          # diferente entre salvar e carregar, e o peo_auth.json some. Agora o
+          # caminho e estavel dentro de .PsychOnline (mesma pasta dos mods, que
+          # ja provou gravar), igual no load e no save, com fallback pro
+          # armazenamento do app se a pasta externa nao der pra criar. Rastro
+          # no breadcrumb diz se carregou e onde salvou (sem token).
+          auth_path = ("savePath = '/storage/emulated/0/.PsychOnline/peo_auth.json'; "
+                       "try { if (!FileSystem.exists('/storage/emulated/0/.PsychOnline')) FileSystem.createDirectory('/storage/emulated/0/.PsychOnline'); } "
+                       "catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; }")
+          patch('source/online/network/Auth.hx', [
+              ("\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "\t\t" + auth_path + "\n"
+               "\t\tif (!FileSystem.exists(savePath) && FileSystem.exists(lime.system.System.applicationStorageDirectory + 'peo_auth.json'))\n"
+               "\t\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';"),
+              ("\t\tif (savePath == null) savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "\t\tif (savePath == null) { " + auth_path + " }"),
+              ("File.saveContent(savePath, Json.stringify(saveData)); mobile.MobileDiag.mark('login salvo na hora'); }",
+               "try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); } "
+               "mobile.MobileDiag.mark('login salvo na hora em ' + savePath); }"),
+              ("\t\tauthID = saveData.id;",
+               "\t\tauthID = saveData.id;\n"
+               "\t\tmobile.MobileDiag.mark('login carregado: ' + (authID != null ? 'sim' : 'nao') + ' de ' + savePath);"),
+              ("\t\tif (!FileSystem.exists(Path.directory(savePath)))",
+               "\t\tif (Path.directory(savePath).length > 0 && !FileSystem.exists(Path.directory(savePath)))"),
+          ])
+
+          # Hitbox: botoes do HUD ancoravam nas bordas da TELA, mas as faixas
+          # ficam dentro da area 16:9 - posicao e area de toque nao batiam.
+          # Agora botao tambem nasce dentro do retangulo do jogo. Soltar um
+          # dedo nao apaga a faixa que o outro polegar ainda segura, e o
+          # justPressed do toque vive mais frames (nao expira antes do
+          # PlayState ler, que era nota nao respondendo).
+          patch('source/mobile/TouchNav.hx', [
+              ("\t\tvar w:Float = stage.stageWidth;\n\t\tvar h:Float = stage.stageHeight;\n\t\tvar u:Float = h / 720;\n\t\tif (r == null)\n\t\t\tr = 58;\n\t\tvar x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;",
+               "\t\tvar rect = gameRect();\n\t\tvar u:Float = rect[3] / 720;\n\t\tif (r == null)\n\t\t\tr = 58;\n\t\tvar x:Float = rect[0] + cx * rect[2] / 1280;"),
+              ("\t\tb.x = x;\n\t\tb.y = cy * u;",
+               "\t\tb.x = x;\n\t\tb.y = rect[1] + cy * u;"),
+              ("\tfunction setLaneVisual(id:String, down:Bool):Void\n\t{\n\t\tvar ov = laneOverlays.get(id);",
+               "\tfunction setLaneVisual(id:String, down:Bool):Void\n\t{\n"
+               "\t\tif (!down) {\n"
+               "\t\t\tfor (v in touchLane)\n"
+               "\t\t\t\tif (v == id) return; // outro dedo ainda segura a faixa\n"
+               "\t\t}\n"
+               "\t\tvar ov = laneOverlays.get(id);"),
+              ("\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t\tif (id != null)",
+               "\t\t\tmobile.MobileInput.set(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t\tsetLaneVisual(old, false);\n\t\t}\n\t\tif (id != null)"),
+              ("\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t}\n\n\tfunction build",
+               "\t\t\tmobile.MobileInput.set(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t\tsetLaneVisual(old, false);\n\t\t}\n\t}\n\n\tfunction build"),
+          ])
+          patch('source/mobile/MobileInput.hx', [
+              ("tickCount - e[0] > 2", "tickCount - e[0] > 5"),
+          ])
+          print('v26 patches ok')
+          PY
+          grep -n "sprite faltando\|login carregado\|getModDirectories" source/backend/Paths.hx source/online/network/Auth.hx | head -8
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1357,4 +1461,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk22 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk23 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
