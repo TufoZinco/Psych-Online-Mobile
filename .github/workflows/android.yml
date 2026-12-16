@@ -1501,10 +1501,14 @@ jobs:
 
           # Personagem: json do mod quebrado/ilegivel cai pro BF, com rastro
           patch('source/objects/Character.hx', [
-              ("\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n\t\t#else\n\t\tvar rawJson = Assets.getText(path);\n\t\t#end\n\n\t\treturn cast Json.parse(rawJson);",
+              ("\t\t#if MODS_ALLOWED\n\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n\t\t#else\n\t\tvar rawJson = Assets.getText(path);\n\t\t#end\n\n\t\treturn cast Json.parse(rawJson);",
                "\t\tmobile.MobileDiag.mark('personagem json: ' + character + ' em ' + path);\n"
                "\t\ttry {\n"
-               "\t\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n"
+               "\t\t#if MODS_ALLOWED\n"
+               "\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n"
+               "\t\t#else\n"
+               "\t\tvar rawJson = Assets.getText(path);\n"
+               "\t\t#end\n"
                "\t\t\treturn cast Json.parse(rawJson);\n"
                "\t\t} catch (e:Dynamic) {\n"
                "\t\t\tmobile.MobileDiag.mark('personagem json ERRO: ' + character + ' ' + path + ' ' + e);\n"
