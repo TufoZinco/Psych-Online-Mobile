@@ -2110,6 +2110,40 @@ jobs:
           ])
           print('v38 patches ok')
           PY
+          python3 <<'PY'
+          # v38 revisao login (video 17/12 20:29: loga, sai, reabre,
+          # online diz Not logged in). Causa raiz: a migracao legada
+          # do Auth.load calcula legacyPath trocando company/file no
+          # savePath; com savePath externo (.PsychOnline) a troca nao
+          # acontece, legacyPath == savePath, e o load copiava o
+          # arquivo pra ele mesmo e APAGAVA ele, gerando um novo com
+          # id/token nulos. Token gravado no login morria na abertura
+          # seguinte. Correcoes: migracao so se caminho diferente;
+          # erro de leitura nao sobrescreve com nulo; se o arquivo
+          # escolhido estiver sem conta, tenta o outro (externo/
+          # interno); escrita com token espelha nos dois lugares.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v38 login ok', path)
+
+          patch('source/online/network/Auth.hx', [
+              ("\t\ttry { if (FileSystem.exists(legacyPath)) {",
+               "\t\ttry { if (legacyPath != savePath && FileSystem.exists(legacyPath)) {"),
+              ("\t\t} catch(e) {\n\t\t\tLog.error(\"Couldn't load peo_auth.json!\", e);\n\t\t\tgenerateSave();",
+               "\t\t} catch(e) {\n\t\t\tLog.error(\"Couldn't load peo_auth.json!\", e);\n\t\t\tmobile.MobileDiag.mark('login ERRO ler: ' + e);"),
+              ("\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;\n\t\tmobile.MobileDiag.mark(authID != null && authToken != null ? 'login carregado' : 'login sem conta');",
+               "\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;\n"
+               "\t\tif (authID == null || authToken == null) { try { var other = savePath == '/storage/emulated/0/.PsychOnline/peo_auth.json' ? internalAuthPath() : '/storage/emulated/0/.PsychOnline/peo_auth.json'; if (other != savePath && FileSystem.exists(other)) { var od = Json.parse(File.getContent(other)); if (od.id != null && od.token != null) { saveData = od; savePath = other; authID = od.id; authToken = od.token; } } } catch (e:Dynamic) {} }\n"
+               "\t\tmobile.MobileDiag.mark(authID != null && authToken != null ? 'login carregado' : 'login sem conta');"),
+              ("\t\ttry { File.saveContent(savePath, content); return true; } catch (e:Dynamic) {}",
+               "\t\ttry { File.saveContent(savePath, content); if (content.indexOf('\"token\":null') < 0) { try { var other = savePath == '/storage/emulated/0/.PsychOnline/peo_auth.json' ? internalAuthPath() : '/storage/emulated/0/.PsychOnline/peo_auth.json'; var odir = Path.directory(other); if (odir != '' && !FileSystem.exists(odir)) FileSystem.createDirectory(odir); File.saveContent(other, content); } catch (e2:Dynamic) {} } return true; } catch (e:Dynamic) {}"),
+          ])
+          print('v38 login patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
