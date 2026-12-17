@@ -1560,6 +1560,72 @@ jobs:
           open(p, 'w').write(s2)
           print('hxluau Build.xml ok', len(files) + len(vendor), 'fontes Luau')
           PY
+          python3 <<'PY'
+          # v32: APK v31 gerou, mas (1) .lua veio pulado por padrao,
+          # (2) ligado na aba Mobile crashou no primeiro script
+          # (breadcrumb 17/12 14:30: 'luau inicio:
+          # mods/qt-playable-mod/scripts/qt-gameover.lua' sem 'luau
+          # ok'), script GLOBAL de outro mod carregando no Deltafunk
+          # (runsGlobally: directoriesWithFile traz globais primeiro),
+          # e (3) stage castel-twon1 so existe como .lua, entao sem
+          # script rodando o cenario nao vem. Correcoes:
+          # - campo novo mobileLuauScriptsV32 ligado, forcado no
+          #   loadPrefs se o save nao tiver (save antigo/opcao aberta
+          #   na v31 gravava false por cima do padrao);
+          # - script global de OUTRO mod e pulado no mobile (rastro),
+          #   so o mod atual e mods/scripts/ rodam: um mod global
+          #   quebrado nao derruba a musica dos outros;
+          # - construtor do FunkinLua com rastro por etapa (doLua,
+          #   psychstuff, dostring, onCreate) e try/catch em cada
+          #   uma: erro Haxe pula o script (closed, lua=null) sem
+          #   fechar o app; crash nativo deixa a etapa na ultima
+          #   linha. Script lido por File.getContent+dostring (caminho
+          #   do cwd .PsychOnline, igual chart), nao dofile nativo.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v32 ok', path)
+
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var mobileLuauScripts:Bool = true;',
+               'public var mobileLuauScripts:Bool = true;\n\tpublic var mobileLuauScriptsV32:Bool = true;'),
+              ("\t\tdata.arrowRGBMap ??= new Map();",
+               "\t\tif (!Reflect.hasField(FlxG.save.data, 'mobileLuauScriptsV32')) data.mobileLuauScriptsV32 = true;\n\t\tdata.arrowRGBMap ??= new Map();"),
+          ])
+          s = open('source/psychlua/FunkinLua.hx').read()
+          assert s.count('ClientPrefs.data.mobileLuauScripts') == 1
+          s = s.replace('ClientPrefs.data.mobileLuauScripts', 'ClientPrefs.data.mobileLuauScriptsV32')
+          open('source/psychlua/FunkinLua.hx', 'w').write(s)
+          patch('source/options/MobileSettingsSubState.hx', [
+              ("'mobileLuauScripts',", "'mobileLuauScriptsV32',"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ("if(file.toLowerCase().endsWith('.lua'))\n\t\t\t\t\t\tnew FunkinLua(folder + file);",
+               "if(file.toLowerCase().endsWith('.lua')) {\n"
+               "\t\t\t\t\t\tvar curMod:String = Mods.currentModDirectory;\n"
+               "\t\t\t\t\t\tif (curMod != null && curMod.length > 0 && folder.indexOf('mods/' + curMod + '/') == -1 && folder != 'mods/scripts/')\n"
+               "\t\t\t\t\t\t\tmobile.MobileDiag.mark('luau global outro mod pulado: ' + folder + file);\n"
+               "\t\t\t\t\t\telse new FunkinLua(folder + file);\n"
+               "\t\t\t\t\t}"),
+          ])
+          patch('source/psychlua/FunkinLua.hx', [
+              ("online.backend.LuaModuleSwap.doLua(lua, scriptName, () -> {\n\t\t\tstop();\n\t\t});",
+               "try { mobile.MobileDiag.mark('luau doLua: ' + scriptName); online.backend.LuaModuleSwap.doLua(lua, scriptName, () -> { stop(); }); mobile.MobileDiag.mark('luau doLua ok: ' + scriptName); }\n"
+               "\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO doLua: ' + scriptName + ' ' + e); this.scriptName = scriptName; closed = true; lua = null; return; }"),
+              ("\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);",
+               "\t\tif (!skipPsychStuff) {\n"
+               "\t\t\ttry { mobile.MobileDiag.mark('luau psychstuff: ' + scriptName); initPsychStuff(game); mobile.MobileDiag.mark('luau psychstuff ok: ' + scriptName); }\n"
+               "\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO psychstuff: ' + scriptName + ' ' + e); closed = true; lua = null; return; }\n"
+               "\t\t}"),
+              ("result = LuaL.dofile(lua, scriptName);",
+               "mobile.MobileDiag.mark('luau dostring: ' + scriptName);\n\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }"),
+          ])
+          print('v32 patches ok')
+          PY
+          grep -n "mobileLuauScriptsV32\|luau ERRO\|outro mod pulado" source/backend/ClientPrefs.hx source/psychlua/FunkinLua.hx source/states/PlayState.hx | head
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1603,4 +1669,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk28 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk29 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
