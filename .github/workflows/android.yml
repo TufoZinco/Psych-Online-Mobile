@@ -1353,6 +1353,78 @@ jobs:
           print('v29 patches ok')
           PY
           grep -n "imagem mod ERRO\|AudioBuffer.fromBytes" source/backend/Paths.hx
+          python3 <<'PY'
+          # v30: scripts .lua de mod FUNCIONANDO (pedido do Carlos
+          # 2026-12-17; na v29 os mods carregam, mas o .lua e pulado).
+          # Um bloco so sobre a v29, sem tocar no resto:
+          # 1) .lua ligado por padrao num campo NOVO (mobileLuaScriptsOn):
+          #    o campo antigo ja esta salvo como false no celular, entao
+          #    so trocar o padrao dele nao ligaria nada. A opcao da aba
+          #    Mobile continua existindo como chave pra desligar e voltar
+          #    ao comportamento da v29 se algum script derrubar.
+          # 2) JIT desligado LOGO apos criar o estado Lua, antes de
+          #    openlibs/doLua (na v24 o setmode vinha depois das libs e
+          #    o mod continuou caindo na task dos scripts).
+          # 3) Script lido pelo File.getContent + dostring/loadstring,
+          #    o mesmo caminho Haxe que ja le o chart do mod, em vez de
+          #    dofile/loadfile com caminho relativo mods/... no nativo.
+          # 4) Rastro por etapa e por arquivo (inicio/state/libs/
+          #    psychstuff/ok/ERRO): se ainda cair nativo, a ultima linha
+          #    do mobile-breadcrumb.txt diz a etapa exata, sem chute.
+          # Troca estrutural pra Luau (hxluau, como o port VLKMODS) fica
+          # nomeada pra depois: FunkinLua/LuaUtils/LuaModuleSwap falam
+          # llua em 100+ pontos, nao cabe num bloco verificavel.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v30 ok', path)
+
+          # Campo novo ligado por padrao + opcao apontando pra ele
+          patch('source/backend/ClientPrefs.hx', [
+              ("public var mobileLuaScripts:Bool = false;",
+               "public var mobileLuaScripts:Bool = false;\n\tpublic var mobileLuaScriptsOn:Bool = true;"),
+          ])
+          patch('source/options/MobileSettingsSubState.hx', [
+              ("'Run .lua scripts from mods. OFF by default on mobile:\\nthey crash the game while loading a mod song.\\nThe song still plays without them.',\n\t\t\t'mobileLuaScripts',",
+               "'Run .lua scripts from mods. ON by default.\\nTurn OFF only if a script crashes the game:\\nthe song still plays without them.',\n\t\t\t'mobileLuaScriptsOn',"),
+          ])
+
+          patch('source/psychlua/FunkinLua.hx', [
+              # checagem no campo novo (ligado por padrao)
+              ("if (!ClientPrefs.data.mobileLuaScripts) {",
+               "if (!ClientPrefs.data.mobileLuaScriptsOn) {"),
+              # rastro antes de qualquer chamada nativa + JIT off imediato
+              ("\t\t}\n\t\t#if LUA_ALLOWED\n\t\tlua = LuaL.newstate();",
+               "\t\t}\n"
+               "\t\tmobile.MobileDiag.mark('lua inicio: ' + scriptName);\n"
+               "\t\t#if LUA_ALLOWED\n"
+               "\t\tlua = LuaL.newstate();\n"
+               "\t\tLuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);\n"
+               "\t\tmobile.MobileDiag.mark('lua state ok: ' + scriptName);"),
+              # o setmode tardio da v24 vira rastro de libs abertas
+              ("\t\tmobile.MobileDiag.mark('lua inicio: ' + scriptName);\n"
+               "\t\t// Android arm64: JIT do LuaJIT gera codigo executavel e o\n"
+               "\t\t// sistema mata o app (crash nativo ao carregar script de mod).\n"
+               "\t\t// Interpretador puro roda o mesmo script sem compilar.\n"
+               "\t\tLuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);",
+               "\t\tmobile.MobileDiag.mark('lua libs ok: ' + scriptName);"),
+              # etapa de registro das funcoes Psych
+              ("\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);",
+               "\t\tmobile.MobileDiag.mark('lua psychstuff: ' + scriptName);\n"
+               "\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);"),
+              # arquivo lido pelo Haxe (caminho provado do chart), nao
+              # pelo dofile/loadfile nativo com caminho relativo
+              ("result = LuaL.loadfile(lua, scriptName);",
+               "result = LuaL.loadstring(lua, File.getContent(scriptName));"),
+              ("result = LuaL.dofile(lua, scriptName);",
+               "result = LuaL.dostring(lua, File.getContent(scriptName));"),
+          ])
+          print('v30 patches ok')
+          PY
+          grep -n "mobileLuaScriptsOn\|lua state ok\|lua libs ok" source/psychlua/FunkinLua.hx source/backend/ClientPrefs.hx source/options/MobileSettingsSubState.hx
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1396,4 +1468,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk26 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk27 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
