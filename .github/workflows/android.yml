@@ -1478,15 +1478,34 @@ jobs:
           # Git LFS (133 bytes) no clone, nao servem. Os fontes do
           # Luau estao no repo (project/luau/include/*.cpp): compila
           # eles junto e tira a secao que linka a lib pre-compilada.
+          # Correcao v31: os fontes incluem "Luau/Common.h" etc, que
+          # nao estao em project/luau/include/Luau (faltam Common,
+          # Bytecode, DenseHash, Location...): esses headers vivem
+          # em vendor/luau/*/include. Sem essas pastas no include
+          # path dava fatal error 'Luau/Common.h' file not found.
           import glob, os
           p = '.haxelib/hxluau/git/project/Build.xml'
           s = open(p).read()
           files = sorted(glob.glob('.haxelib/hxluau/git/project/luau/include/*.cpp'))
           assert len(files) >= 30, files
-          tags = ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
+          for h in ('Common/include/Luau/Common.h', 'Common/include/Luau/Bytecode.h',
+                    'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
+                    'CodeGen/include/Luau/CodeGen.h'):
+              assert os.path.exists('.haxelib/hxluau/git/vendor/luau/' + h), h
+          incs = ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
+                         for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
+          tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
           anchor = '<file name="${haxelib:hxluau}/source/hxluau/LuauInit.cpp" />'
           assert s.count(anchor) >= 1
           s = s.replace(anchor, anchor + tags, 1)
+          # So arm64-v8a, como o port VLKMODS: sem armeabi-v7a a
+          # compilacao nativa cai pela metade (era armv7 + arm64).
+          proj = open('Project.xml').read()
+          assert 'architecture' not in proj
+          arch = '<architecture name="arm64" if="android" /><architecture exclude="armv7" if="android" />'
+          assert proj.count('</project>') == 1
+          open('Project.xml', 'w').write(proj.replace('</project>', arch + '</project>'))
+          print('Project.xml so arm64 ok')
           import re
           s2 = re.sub(r'<section if="android">.*?</section>', '', s, flags=re.S)
           assert s2 != s
