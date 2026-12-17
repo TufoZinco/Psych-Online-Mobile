@@ -1525,7 +1525,7 @@ jobs:
                     'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
                     'CodeGen/include/Luau/CodeGen.h'):
               assert os.path.exists('.haxelib/hxluau/git/vendor/luau/' + h), h
-          incs = ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
+          incs = '<compilerflag value="-O2" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
                          for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
           tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
           # Ast/Compiler exigem C++17 (std::optional em Luau/Ast.h);
@@ -1620,10 +1620,70 @@ jobs:
                "\t\t\ttry { mobile.MobileDiag.mark('luau psychstuff: ' + scriptName); initPsychStuff(game); mobile.MobileDiag.mark('luau psychstuff ok: ' + scriptName); }\n"
                "\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO psychstuff: ' + scriptName + ' ' + e); closed = true; lua = null; return; }\n"
                "\t\t}"),
-              ("result = LuaL.dofile(lua, scriptName);",
-               "mobile.MobileDiag.mark('luau dostring: ' + scriptName);\n\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }"),
+              # chaves obrigatorias: sem elas o else seguinte fica solto
+              # (if(!isString) com duas instrucoes) e o Haxe cai com
+              # FunkinLua.hx:194 Expected }
+              ("\t\t\tif(!isString)\n\t\t\t\tresult = LuaL.dofile(lua, scriptName);",
+               "\t\t\tif(!isString) {\n"
+               "\t\t\t\tmobile.MobileDiag.mark('luau dostring: ' + scriptName);\n"
+               "\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }\n"
+               "\t\t\t}"),
           ])
           print('v32 patches ok')
+          PY
+          python3 <<'PY'
+          # v32 perf: v31 travando no G34, versoes anteriores bem.
+          # Causa provavel na fonte: o bloco de stage da v31 fez
+          # modFolders varrer TODOS os mods instalados (readDirectory
+          # + isDirectory + exists em armazenamento externo) em TODA
+          # sonda que nao acha arquivo (imagem/som/fonte/...), e
+          # modFolders e chamado o tempo todo (Paths.hx:365 chama
+          # duas vezes seguidas). Correcao sem perder stage/.lua:
+          # busca extra so pra stages/, images/ e characters/, lista
+          # de mods cacheada uma vez, resultado (achado ou nao)
+          # cacheado por chave, e breadcrumb sem checar a pasta a
+          # cada escrita.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v32 perf ok', path)
+
+          patch('source/backend/Paths.hx', [
+              ("static public function modFolders(key:String, ?modDirectory:String) {",
+               "static var mobileModDirsCache:Array<String> = null;\n\tstatic var mobileModFoldersCache:Map<String, String> = new Map();\n\n\tstatic public function modFolders(key:String, ?modDirectory:String) {"),
+              ("\t\ttry {\n"
+               "\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\tfor (mod in Mods.getModDirectories()) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + cand); return cand; }\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }",
+               "\t\ttry {\n"
+               "\t\t\tif (key.startsWith('stages/') || key.startsWith('images/') || key.startsWith('characters/')) {\n"
+               "\t\t\t\tvar cacheKey:String = (modDirectory != null ? modDirectory : '') + '|' + key;\n"
+               "\t\t\t\tif (mobileModFoldersCache.exists(cacheKey)) { var cached:String = mobileModFoldersCache.get(cacheKey); if (cached.length > 0) return cached; }\n"
+               "\t\t\t\telse {\n"
+               "\t\t\t\t\tif (mobileModDirsCache == null) mobileModDirsCache = Mods.getModDirectories();\n"
+               "\t\t\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\t\t\tfor (mod in mobileModDirsCache) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\t\t\tvar found:String = '';\n"
+               "\t\t\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { found = cand; break; }\n"
+               "\t\t\t\t\tmobileModFoldersCache.set(cacheKey, found);\n"
+               "\t\t\t\t\tif (found.length > 0) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + found); return found; }\n"
+               "\t\t\t\t}\n"
+               "\t\t\t}\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }"),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("class MobileDiag\n{\n\tpublic static var crashed:Bool = false;",
+               "class MobileDiag\n{\n\tstatic var dirReady:Bool = false;\n\tpublic static var crashed:Bool = false;"),
+              ("\t\t\tvar dir = '/storage/emulated/0/.PsychOnline/crash';\n\t\t\tif (!FileSystem.exists(dir))\n\t\t\t\tFileSystem.createDirectory(dir);",
+               "\t\t\tvar dir = '/storage/emulated/0/.PsychOnline/crash';\n\t\t\tif (!dirReady) { if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir); dirReady = true; }"),
+          ])
+          print('v32 perf patches ok')
           PY
           grep -n "mobileLuauScriptsV32\|luau ERRO\|outro mod pulado" source/backend/ClientPrefs.hx source/psychlua/FunkinLua.hx source/states/PlayState.hx | head
           haxelib install flixel-addons 3.2.2 --quiet
