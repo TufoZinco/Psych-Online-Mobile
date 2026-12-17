@@ -17,9 +17,9 @@ jobs:
             game/export/release/android/obj
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-v4-${{ github.run_id }}
+          key: android-v5-${{ github.run_id }}
           restore-keys: |
-            android-v4-
+            android-v5-
       - name: Instalar Java 17
         uses: actions/setup-java@v4
         with:
@@ -1315,362 +1315,739 @@ jobs:
           PY
           grep -n "lua pulado\|mobileLuaScripts\|login salvo" source/psychlua/FunkinLua.hx source/backend/ClientPrefs.hx source/online/network/Auth.hx source/options/MobileSettingsSubState.hx
           python3 <<'PY'
-          # v26 (teste v25): musica de mod ABRE (pular .lua funcionou), mas
-          # sprites faltando e cenario preto; login nao salva; hitbox ruim.
-          # Assets do mod: modFolders so olhava mods/<modAtual>/ e mods globais.
-          # Se o mod atual nao bate (online/downloader) ou o mod usa a estrutura
-          # mods/<mod>/assets/... (Psych 1.0), personagem/stage/imagem somem e
-          # o cenario fica preto, mesmo com o chart abrindo. Agora, se nao achar
-          # no lugar esperado, procura em TODOS os mods instalados e na variante
-          # assets/ antes de desistir. Imagem/som de mod tambem vao por caminho
-          # absoluto (cwd = .PsychOnline), nao relativo, e sprite que faltar
-          # deixa rastro com o caminho procurado no breadcrumb.
+          # v29: volta a base v25 (ultima que abria; v26-v28 regrediram
+          # ate nao abrir) e reaplica SO midia de mod por bytes, protegida.
+          # Na v25 o chart do mod lia, mas sprite/cenario/musica nao
+          # vinham: imagem/som de mod iam por fromFile com caminho
+          # relativo (mods/...), que no Android nao resolve pelo cwd
+          # .PsychOnline e volta nulo. Ler os bytes pelo File.getBytes
+          # (mesmo caminho que le o chart e o iconGrid em OnlineMods)
+          # resolve sem tocar em arquivo base. Tudo em try/catch com
+          # rastro de erro: falhar vira sprite/som faltando, nunca fecha.
           def patch(path, pairs):
               s = open(path).read()
               for old, new in pairs:
                   assert s.count(old) == 1, (path, old[:70], s.count(old))
                   s = s.replace(old, new)
               open(path, 'w').write(s)
-              print('v26 ok', path)
+              print('v29 ok', path)
 
           patch('source/backend/Paths.hx', [
-              ("\t\treturn 'mods/' + key;\n\t}\n\t#end",
-               "\t\t// v26: ultimo recurso antes de desistir - variante assets/\n"
-               "\t\t// do mod atual e qualquer mod instalado (estrutura 1.0 ou\n"
-               "\t\t// mod atual diferente do da musica).\n"
-               "\t\tif(modDirectory != null && modDirectory.length > 0) {\n"
-               "\t\t\tvar alt:String = mods(modDirectory + '/assets/' + key);\n"
-               "\t\t\tif(FileSystem.exists(alt)) return alt;\n"
-               "\t\t}\n"
-               "\t\tfor(mod in Mods.getModDirectories()) {\n"
-               "\t\t\tvar cand:String = mods(mod + '/' + key);\n"
-               "\t\t\tif(FileSystem.exists(cand)) return cand;\n"
-               "\t\t\tvar candAlt:String = mods(mod + '/assets/' + key);\n"
-               "\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n"
-               "\t\t}\n"
-               "\t\treturn 'mods/' + key;\n\t}\n\t#end"),
+              # imagem de mod (personagem/cenario/icone): bytes + try/catch
               ("\t\telse if (FileSystem.exists(file))\n\t\t\tbitmap = BitmapData.fromFile(file);",
-               "\t\telse if (FileSystem.exists(file))\n"
-               "\t\t\tbitmap = BitmapData.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);"),
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry { bitmap = BitmapData.fromBytes(File.getBytes(file)); }\n"
+               "\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('imagem mod ERRO: ' + file); bitmap = null; }\n"
+               "\t\t}"),
+              # imagem de mod assincrona: mesmos bytes, erro vira null
               ("\t\telse if (FileSystem.exists(file))\n\t\t\treturn BitmapData.loadFromFile(file);",
-               "\t\telse if (FileSystem.exists(file))\n"
-               "\t\t\treturn BitmapData.loadFromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);"),
+               "\t\telse if (FileSystem.exists(file)) {\n"
+               "\t\t\ttry { return Future.withValue(BitmapData.fromBytes(File.getBytes(file))); }\n"
+               "\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('imagem mod async ERRO: ' + file); return null; }\n"
+               "\t\t}"),
+              # som/musica de mod (Inst/Voices/efeitos): bytes dentro do
+              # try que ja existia em returnSound
               ("currentTrackedSounds.set(file, Sound.fromFile(file));",
-               "currentTrackedSounds.set(file, Sound.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file));"),
-              ("\t\t\treturn bitmapToGraphic(file, bitmap);\n\t\t}\n\n\t\t//STOP FUCKING USING TRACE ITS CPU HEAVY\n\t\tif (lastImageErrorFile != file && ClientPrefs.isDebug()) {",
-               "\t\t\treturn bitmapToGraphic(file, bitmap);\n\t\t}\n\n\t\tif (lastImageErrorFile != file)\n"
-               "\t\t\tmobile.MobileDiag.mark('sprite faltando: ' + file + ' mod=' + Mods.currentModDirectory + ' cwd=' + Sys.getCwd());\n"
-               "\t\tif (lastImageErrorFile != file && ClientPrefs.isDebug()) {"),
+               "currentTrackedSounds.set(file, Sound.fromAudioBuffer(lime.media.AudioBuffer.fromBytes(File.getBytes(file))));"),
           ])
-
-          # Login: applicationStorageDirectory no Android pode voltar vazio ou
-          # diferente entre salvar e carregar, e o peo_auth.json some. Agora o
-          # caminho e estavel dentro de .PsychOnline (mesma pasta dos mods, que
-          # ja provou gravar), igual no load e no save, com fallback pro
-          # armazenamento do app se a pasta externa nao der pra criar. Rastro
-          # no breadcrumb diz se carregou e onde salvou (sem token).
-          auth_path = ("savePath = '/storage/emulated/0/.PsychOnline/peo_auth.json'; "
-                       "try { if (!FileSystem.exists('/storage/emulated/0/.PsychOnline')) FileSystem.createDirectory('/storage/emulated/0/.PsychOnline'); } "
-                       "catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; }")
-          patch('source/online/network/Auth.hx', [
-              ("\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
-               "\t\t" + auth_path + "\n"
-               "\t\tif (!FileSystem.exists(savePath) && FileSystem.exists(lime.system.System.applicationStorageDirectory + 'peo_auth.json'))\n"
-               "\t\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';"),
-              ("\t\tif (savePath == null) savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
-               "\t\tif (savePath == null) { " + auth_path + " }"),
-              ("File.saveContent(savePath, Json.stringify(saveData)); mobile.MobileDiag.mark('login salvo na hora'); }",
-               "try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); } "
-               "mobile.MobileDiag.mark('login salvo na hora em ' + savePath); }"),
-              ("\t\tauthID = saveData.id;",
-               "\t\tauthID = saveData.id;\n"
-               "\t\tmobile.MobileDiag.mark('login carregado: ' + (authID != null ? 'sim' : 'nao') + ' de ' + savePath);"),
-              ("\t\tif (!FileSystem.exists(Path.directory(savePath)))",
-               "\t\tif (Path.directory(savePath).length > 0 && !FileSystem.exists(Path.directory(savePath)))"),
-          ])
-
-          # Hitbox: botoes do HUD ancoravam nas bordas da TELA, mas as faixas
-          # ficam dentro da area 16:9 - posicao e area de toque nao batiam.
-          # Agora botao tambem nasce dentro do retangulo do jogo. Soltar um
-          # dedo nao apaga a faixa que o outro polegar ainda segura, e o
-          # justPressed do toque vive mais frames (nao expira antes do
-          # PlayState ler, que era nota nao respondendo).
-          patch('source/mobile/TouchNav.hx', [
-              ("\t\tvar w:Float = stage.stageWidth;\n\t\tvar h:Float = stage.stageHeight;\n\t\tvar u:Float = h / 720;\n\t\tif (r == null)\n\t\t\tr = 58;\n\t\tvar x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;",
-               "\t\tvar rect = gameRect();\n\t\tvar u:Float = rect[3] / 720;\n\t\tif (r == null)\n\t\t\tr = 58;\n\t\tvar x:Float = rect[0] + cx * rect[2] / 1280;"),
-              ("\t\tb.x = x;\n\t\tb.y = cy * u;",
-               "\t\tb.x = x;\n\t\tb.y = rect[1] + cy * u;"),
-              ("\tfunction setLaneVisual(id:String, down:Bool):Void\n\t{\n\t\tvar ov = laneOverlays.get(id);",
-               "\tfunction setLaneVisual(id:String, down:Bool):Void\n\t{\n"
-               "\t\tif (!down) {\n"
-               "\t\t\tfor (v in touchLane)\n"
-               "\t\t\t\tif (v == id) return; // outro dedo ainda segura a faixa\n"
-               "\t\t}\n"
-               "\t\tvar ov = laneOverlays.get(id);"),
-              ("\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t\tif (id != null)",
-               "\t\t\tmobile.MobileInput.set(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t\tsetLaneVisual(old, false);\n\t\t}\n\t\tif (id != null)"),
-              ("\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t}\n\n\tfunction build",
-               "\t\t\tmobile.MobileInput.set(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t\tsetLaneVisual(old, false);\n\t\t}\n\t}\n\n\tfunction build"),
-          ])
-          patch('source/mobile/MobileInput.hx', [
-              ("tickCount - e[0] > 2", "tickCount - e[0] > 5"),
-          ])
-          print('v26 patches ok')
+          print('v29 patches ok')
           PY
-          grep -n "sprite faltando\|login carregado\|getModDirectories" source/backend/Paths.hx source/online/network/Auth.hx | head -8
+          grep -n "imagem mod ERRO\|AudioBuffer.fromBytes" source/backend/Paths.hx
           python3 <<'PY'
-          # v27 (teste v26): voltou a crashar. Na v25 o mod ABRIA vazio
-          # (chart lido, sem sprite/cenario/musica do mod, musica do menu
-          # tocando): json do mod carrega por File.getContent relativo ao
-          # cwd (.PsychOnline), mas imagem/som do mod iam por
-          # BitmapData.fromFile/Sound.fromFile relativo, que no Android nao
-          # resolve pelo cwd - volta nulo e o palco fica preto. A v26 tentou
-          # caminho absoluto (Sys.getCwd() + file) SEM try/catch em
-          # Paths.image: se o fromFile absoluto derruba nativo no Android,
-          # fecha o app - regressao provavel. A v27 reverte o absoluto e
-          # le a midia do mod por BYTES (File.getBytes +
-          # BitmapData.fromBytes, caminho ja provado na fonte em
-          # OnlineMods iconGrid; som via AudioBuffer.fromBytes +
-          # Sound.fromAudioBuffer, provado em AudioUtil), tudo em
-          # try/catch com rastro por arquivo: asset faltando/quebrado
-          # vira sprite faltando, nunca fecha o app. Busca em todos os
-          # mods (v26) fica, mas dentro de try/catch. Personagem/stage
-          # com json quebrado caem pro fallback (BF/null) em vez de
-          # excecao. Login: fallback de caminho tambem em try/catch.
-          # Pular .lua por padrao (ganho da v25) continua intacto.
+          # v31: troca LuaJIT por Luau (hxluau), como o port VLKMODS.
+          # Evidencia: v24 (JIT off depois de openlibs) e v30 (JIT off
+          # apos newstate + dostring) crasharam igual no mod com .lua:
+          # breadcrumb 'lua inicio: mods/Deltafunk/scripts/Stage Change
+          # Manager.lua' sem 'lua ok', SIGABRT Dynamic (logs 17/12).
+          # LuaJIT nativo nao roda nesse arm64; nao repetir a aposta.
+          # hxluau e binding Luau com API quase identica a llua
+          # (luau.Lua/LuaL/Convert/Lua_helper), entao a troca e:
+          # imports llua->luau, Project.xml declara hxluau, e os
+          # poucos pontos sem equivalente sao adaptados abaixo.
+          # Correcao v31: lumod/linc_luajit FORA do Project.xml.
+          # Manter os dois declarados punha os headers lua_* do
+          # linc_luajit e do hxluau na mesma unidade de compilacao
+          # (PlayState.cpp via ResultsSoloState/LuaScriptClass):
+          # 'lua_iscfunction/lua_type/... different language
+          # linkage', 20 erros em 16m. Todo o codigo lumod da fonte
+          # ja e #if lumod, entao sem a haxelib ele sai inteiro e
+          # so o Luau define lua_*. Perde-se o lumod (scripts de
+          # estados online); script de mod (FunkinLua) fica Luau.
           def patch(path, pairs):
               s = open(path).read()
               for old, new in pairs:
                   assert s.count(old) == 1, (path, old[:70], s.count(old))
                   s = s.replace(old, new)
               open(path, 'w').write(s)
-              print('v27 ok', path)
+              print('v31 ok', path)
+
+          patch('Project.xml', [
+              ('<haxelib version="2.2.0" name="lumod"/>\n\t\t<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>',
+               '<haxelib name="hxluau"/>'),
+              # macro de debug apontava pro pacote llua, que saiu
+              ("addGlobalMetadata(&#039;llua&#039;,", "addGlobalMetadata(&#039;luau&#039;,"),
+          ])
+          proj = open('Project.xml').read()
+          assert 'linc_luajit' not in proj and 'name="lumod"' not in proj
+          assert proj.count('name="hxluau"') == 1
+          print('v31 ok Project.xml sem lumod/linc_luajit')
+          patch('source/import.hx', [
+              ('import llua.*;\nimport llua.Lua;', 'import luau.*;\nimport luau.Lua;'),
+          ])
+          # LuaModuleSwap: tipo do estado e Convert sem a flag do llua
+          s = open('source/online/backend/LuaModuleSwap.hx').read()
+          assert s.count('llua.State') == 2
+          s = s.replace('llua.State', 'luau.State')
+          assert s.count('Convert.enableUnsupportedTraces = true;') == 1
+          s = s.replace('Convert.enableUnsupportedTraces = true;', '// hxluau: Convert sem enableUnsupportedTraces')
+          open('source/online/backend/LuaModuleSwap.hx', 'w').write(s)
+          print('v31 ok LuaModuleSwap')
+          # CallbackHandler: hxluau guarda callbacks por nome, sem stateStorage
+          patch('source/psychlua/CallbackHandler.hx', [
+              ('Lua_helper.stateStorage[l].callbacks.get(fname)',
+               'Lua_helper.callbacks.get(fname)'),
+          ])
+          patch('source/psychlua/FunkinLua.hx', [
+              ('Convert.enableUnsupportedTraces = true;',
+               '// hxluau: Convert sem enableUnsupportedTraces'),
+              # v24 ligava o JIT off do LuaJIT; Luau nao tem JIT pra desligar
+              ("mobile.MobileDiag.mark('lua inicio: ' + scriptName);",
+               "mobile.MobileDiag.mark('luau inicio: ' + scriptName);"),
+              ('LuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);',
+               '// Luau: interpretador, sem JIT'),
+              ('LuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_FLUSH); // does this do anything?',
+               '// Luau: sem flush de JIT'),
+              ('Lua_helper.stateStorage.clear(lua);',
+               '// hxluau: callbacks por nome, sem stateStorage pra limpar'),
+              # Luau nao tem lua_setfenv (ambiente e via metatable/_G);
+              # o setmetatable acima ja faz o trabalho
+              ('Lua.lua_setfenv(lua, -2);',
+               'Lua.pop(lua, 1); // Luau sem setfenv: descarta a tabela de ambiente'),
+              ("mobile.MobileDiag.mark('lua ok: ' + scriptName);",
+               "mobile.MobileDiag.mark('luau ok: ' + scriptName);"),
+          ])
+          # .lua ligado por padrao: campo novo, porque o antigo ja esta
+          # salvo false no aparelho e o save sobrescreve o padrao
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var mobileLuaScripts:Bool = false;',
+               'public var mobileLuaScripts:Bool = false;\n\tpublic var mobileLuauScripts:Bool = true;'),
+          ])
+          s = open('source/psychlua/FunkinLua.hx').read()
+          assert s.count('ClientPrefs.data.mobileLuaScripts') == 1
+          s = s.replace('ClientPrefs.data.mobileLuaScripts', 'ClientPrefs.data.mobileLuauScripts')
+          open('source/psychlua/FunkinLua.hx', 'w').write(s)
+          patch('source/options/MobileSettingsSubState.hx', [
+              ("'mobileLuaScripts',", "'mobileLuauScripts',"),
+          ])
+          import glob
+          for f in glob.glob('source/**/*.hx', recursive=True):
+              t = open(f).read()
+              assert 'llua.' not in t and 'import llua' not in t, f
+          print('v31 patches ok, sem llua na fonte')
+          PY
+          grep -rn "luau\|mobileLuauScripts" source/import.hx source/psychlua/FunkinLua.hx Project.xml | head
+          ! grep -n "linc_luajit\|name=\"lumod\"" Project.xml
+          python3 <<'PY'
+          # v31 stage: cenario de mod nao carregava, so o base.
+          # Causas na fonte: (1) modFolders so procura no mod atual e
+          # nos globais, sem a variante assets/ (Psych 1.0:
+          # mods/<mod>/assets/stages|images) e sem os outros mods
+          # instalados; stage json/imagem fora disso volta nulo e o
+          # PlayState cai no dummy/base. (2) objetos do stage sao
+          # adicionados com currentModDirectory do mod da musica, nao
+          # do mod do stage (stageModDir, usado so pros scripts).
+          # Correcao protegida: busca extra em try/catch (erro vira
+          # nao-encontrado, nunca fecha), rastro stage
+          # procurado/encontrado, e objetos lidos com stageModDir.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v31 stage ok', path)
 
           patch('source/backend/Paths.hx', [
-              # imagem do mod por bytes, com rastro e sem derrubar
-              ("\t\telse if (FileSystem.exists(file))\n\t\t\tbitmap = BitmapData.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);",
-               "\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\ttry {\n"
-               "\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok: ' + file);\n"
-               "\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\tbitmap = null;\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
-               "\t\t\t}\n"
-               "\t\t}"),
-              # imagem assincrona do mod por bytes, idem
-              ("\t\telse if (FileSystem.exists(file))\n\t\t\treturn BitmapData.loadFromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file);",
-               "\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\ttry {\n"
-               "\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok (async): ' + file);\n"
-               "\t\t\t\treturn Future.withValue(bmp);\n"
-               "\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
-               "\t\t\t\treturn null;\n"
-               "\t\t\t}\n"
-               "\t\t}"),
-              # som/musica do mod por bytes (Inst/Voices inclusive)
-              ("currentTrackedSounds.set(file, Sound.fromFile(file.charAt(0) == '/' ? file : Sys.getCwd() + file));",
-               "var buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
-               "\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
-               "\t\t\t\t\tmobile.MobileDiag.mark('som mod ok: ' + file);"),
-              # atlas sem imagem nao pode derrubar (fromSparrow com null)
-              ("\t\tvar frames = FlxAtlasFrames.fromSparrow((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));",
-               "\t\tvar imgForAtlas = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
-               "\t\tif (imgForAtlas == null) { mobile.MobileDiag.mark('atlas sem imagem: ' + key); return null; }\n"
-               "\t\tvar frames = FlxAtlasFrames.fromSparrow(imgForAtlas, (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));"),
-              ("\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));",
-               "\t\tvar imgForPacker = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
-               "\t\tif (imgForPacker == null) { mobile.MobileDiag.mark('packer sem imagem: ' + key); return null; }\n"
-               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker(imgForPacker, (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));"),
-              # busca em todos os mods (v26) dentro de try/catch: listar
-              # pasta nunca pode fechar o app
-              ("\t\t// v26: ultimo recurso antes de desistir - variante assets/",
-               "\t\ttry {\n"
-               "\t\t// v26: ultimo recurso antes de desistir - variante assets/"),
-              ("\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n\t\t}\n\t\treturn 'mods/' + key;",
-               "\t\t\tif(FileSystem.exists(candAlt)) return candAlt;\n"
+              ("\t\t}\n\t\treturn 'mods/' + key;\n\t}\n\t#end\n\n\tpublic static function loadAnimateAtlas",
                "\t\t}\n"
-               "\t\t} catch (e:Dynamic) {\n"
-               "\t\t\tmobile.MobileDiag.mark('modFolders ERRO: ' + key + ' ' + e);\n"
-               "\t\t}\n"
-               "\t\treturn 'mods/' + key;"),
-          ])
-
-          # Personagem: json do mod quebrado/ilegivel cai pro BF, com rastro
-          patch('source/objects/Character.hx', [
-              ("\t\t#if MODS_ALLOWED\n\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n\t\t#else\n\t\tvar rawJson = Assets.getText(path);\n\t\t#end\n\n\t\treturn cast Json.parse(rawJson);",
-               "\t\tmobile.MobileDiag.mark('personagem json: ' + character + ' em ' + path);\n"
                "\t\ttry {\n"
-               "\t\t#if MODS_ALLOWED\n"
-               "\t\tvar rawJson = FileSystem.exists(path) ? File.getContent(path) : Assets.getText(path);\n"
-               "\t\t#else\n"
-               "\t\tvar rawJson = Assets.getText(path);\n"
-               "\t\t#end\n"
-               "\t\t\treturn cast Json.parse(rawJson);\n"
-               "\t\t} catch (e:Dynamic) {\n"
-               "\t\t\tmobile.MobileDiag.mark('personagem json ERRO: ' + character + ' ' + path + ' ' + e);\n"
-               "\t\t\tif (instance != null) instance.loadFailed = true;\n"
-               "\t\t\tif (nullOnFail) return null;\n"
-               "\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
-               "\t\t\treturn cast Json.parse(Assets.getText(bfPath));\n"
-               "\t\t}"),
+               "\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\tfor (mod in Mods.getModDirectories()) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + cand); return cand; }\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }\n"
+               "\t\tif (key.startsWith('stages/')) mobile.MobileDiag.mark('stage nao encontrado: ' + key + ' mod=' + Mods.currentModDirectory);\n"
+               "\t\treturn 'mods/' + key;\n\t}\n\t#end\n\n\tpublic static function loadAnimateAtlas"),
           ])
-
-          # Stage: json quebrado vira stage nulo (cenario padrao), sem fechar
           patch('source/backend/StageData.hx', [
-              ("\t\treturn cast Json.parse(rawJson);\n\t}",
-               "\t\tmobile.MobileDiag.mark('stage json: ' + stage);\n"
-               "\t\ttry {\n"
-               "\t\t\treturn cast Json.parse(rawJson);\n"
-               "\t\t} catch (e:Dynamic) {\n"
-               "\t\t\tmobile.MobileDiag.mark('stage json ERRO: ' + stage + ' ' + e);\n"
-               "\t\t\treturn null;\n"
-               "\t\t}\n"
-               "\t}"),
+              ("var modPath:String = Paths.modFolders('stages/' + stage + '.json');",
+               "mobile.MobileDiag.mark('stage procurado: stages/' + stage + '.json mod=' + Mods.currentModDirectory);\n\t\tvar modPath:String = Paths.modFolders('stages/' + stage + '.json');"),
           ])
-
-          # Login: nenhum caminho de fallback pode derrubar na abertura
-          patch('source/online/network/Auth.hx', [
-              ("\t\tif (!FileSystem.exists(savePath) && FileSystem.exists(lime.system.System.applicationStorageDirectory + 'peo_auth.json'))\n\t\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
-               "\t\ttry {\n"
-               "\t\t\tvar oldPath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';\n"
-               "\t\t\tif (!FileSystem.exists(savePath) && oldPath.length > 14 && FileSystem.exists(oldPath))\n"
-               "\t\t\t\tsavePath = oldPath;\n"
-               "\t\t} catch (e:Dynamic) {}"),
-              ("try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); }",
-               "try { File.saveContent(savePath, Json.stringify(saveData)); } catch (e:Dynamic) { try { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; File.saveContent(savePath, Json.stringify(saveData)); } catch (e2:Dynamic) { mobile.MobileDiag.mark('login salvar ERRO: ' + e2); } }"),
+          patch('source/states/PlayState.hx', [
+              ("var list:Map<String, FlxSprite> = StageData.addObjectsToState(stageData.objects, !stageData.hide_girlfriend ? gfGroup : null, dadGroup, boyfriendGroup, this);",
+               "Mods.currentModDirectory = stageModDir;\n\t\t\t\tvar list:Map<String, FlxSprite> = StageData.addObjectsToState(stageData.objects, !stageData.hide_girlfriend ? gfGroup : null, dadGroup, boyfriendGroup, this);\n\t\t\t\tMods.currentModDirectory = oldModDir;"),
           ])
-          print('v27 patches ok')
+          print('v31 stage patches ok')
           PY
-          grep -n "imagem mod ok\|som mod ok\|modFolders ERRO\|personagem json" source/backend/Paths.hx source/objects/Character.hx | head -8
+          grep -n "stage procurado\|stage encontrado\|stageModDir" source/backend/StageData.hx source/backend/Paths.hx source/states/PlayState.hx | head
+          haxelib git hxluau https://github.com/Ajwyunsx/hxluau --quiet
           python3 <<'PY'
-          # v28 (teste v27 corrigida): jogo NEM ABRE, fecha na tela inicial.
-          # Regressao grave vs v25 (abria, mod vazio). Suspeitos do bloco
-          # v26/v27 executados ja na abertura: atlas/packer retornando null
-          # (quem chama nao espera null e derruba), imagem/som por BYTES
-          # pra TODO arquivo em disco (nao so mod) com mark gravando em
-          # arquivo a cada imagem/som/personagem/stage, e Auth concatenando
-          # applicationStorageDirectory (pode voltar nulo no Android).
-          # v28: volta ao comportamento da v25 nesses pontos - atlas como
-          # era, bytes SO pra arquivo de mod (mods/), sem mark de sucesso
-          # (so erro), fallback de personagem protegido, Auth sem concat
-          # com diretorio que pode ser nulo. Mantem: pular .lua (v25),
-          # busca em todos os mods em try/catch (v26/v27), midia de mod
-          # por bytes protegida (v27).
+          # v34: v33 abre com scripts ligados sem crashar, mas
+          # script/cenario nao carregam (breadcrumb 17/12 16:15:
+          # luau ok em todos, efeito nenhum). Causa na raiz, no
+          # hxluau: add_callback guarda o ID NUMERICO como upvalue
+          # da closure (Lua.pushinteger(L, id)), mas o
+          # callback_handler entrega pro CallbackHandler.call do
+          # Psych o tostring desse upvalue, ou seja "1", "2"...
+          # em vez do nome. O Psych procura callbacks.get("5"),
+          # nao acha, cai no returnNil: makeLuaSprite/addLuaSprite
+          # e toda funcao Psych chamada do script vira nada.
+          # O Convert do proprio hxluau faz certo (pushstring com
+          # o nome); add_callback era o unico inconsistente.
+          # Correcao: upvalue vira o nome, igual Convert. Ai o
+          # CallbackHandler acha a funcao (mapa global ou
+          # script.callbacks dos addLocalCallback) e o onCreate
+          # do stage .lua monta o cenario.
           def patch(path, pairs):
               s = open(path).read()
               for old, new in pairs:
                   assert s.count(old) == 1, (path, old[:70], s.count(old))
                   s = s.replace(old, new)
               open(path, 'w').write(s)
-              print('v28 ok', path)
+              print('v34 ok', path)
 
-          patch('source/backend/Paths.hx', [
-              # imagem: bytes so pra mod; base volta ao fromFile da v25;
-              # sem mark de sucesso (gravava arquivo a cada imagem)
-              ("\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\ttry {\n"
-               "\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok: ' + file);\n"
-               "\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\tbitmap = null;\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
-               "\t\t\t}\n"
-               "\t\t}",
-               "\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\tif (StringTools.startsWith(file, 'mods/')) {\n"
-               "\t\t\t\ttry {\n"
-               "\t\t\t\t\tbitmap = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\t\tbitmap = null;\n"
-               "\t\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO: ' + file + ' ' + e);\n"
-               "\t\t\t\t}\n"
-               "\t\t\t} else {\n"
-               "\t\t\t\tbitmap = BitmapData.fromFile(file);\n"
-               "\t\t\t}\n"
-               "\t\t}"),
-              # imagem assincrona: idem
-              ("\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\ttry {\n"
-               "\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ok (async): ' + file);\n"
-               "\t\t\t\treturn Future.withValue(bmp);\n"
-               "\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
-               "\t\t\t\treturn null;\n"
-               "\t\t\t}\n"
-               "\t\t}",
-               "\t\telse if (FileSystem.exists(file)) {\n"
-               "\t\t\tif (StringTools.startsWith(file, 'mods/')) {\n"
-               "\t\t\t\ttry {\n"
-               "\t\t\t\t\tvar bmp = BitmapData.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\t\treturn Future.withValue(bmp);\n"
-               "\t\t\t\t} catch (e:Dynamic) {\n"
-               "\t\t\t\t\tmobile.MobileDiag.mark('imagem mod ERRO (async): ' + file + ' ' + e);\n"
-               "\t\t\t\t\treturn null;\n"
-               "\t\t\t\t}\n"
-               "\t\t\t}\n"
-               "\t\t\treturn BitmapData.loadFromFile(file);\n"
-               "\t\t}"),
-              # som: bytes so pra mod; base volta ao Sound.fromFile da v25
-              ("var buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
-               "\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
-               "\t\t\t\t\tmobile.MobileDiag.mark('som mod ok: ' + file);",
-               "if (StringTools.startsWith(file, 'mods/')) {\n"
-               "\t\t\t\t\t\tvar buf = lime.media.AudioBuffer.fromBytes(File.getBytes(file));\n"
-               "\t\t\t\t\t\tif (buf == null) throw 'audio buffer nulo: ' + file;\n"
-               "\t\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromAudioBuffer(buf));\n"
-               "\t\t\t\t\t} else {\n"
-               "\t\t\t\t\t\tcurrentTrackedSounds.set(file, Sound.fromFile(file));\n"
-               "\t\t\t\t\t}"),
-              # atlas/packer: null derrubava quem chama ja na abertura;
-              # volta EXATAMENTE a linha original (comportamento v25)
-              ("\t\tvar imgForAtlas = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
-               "\t\tif (imgForAtlas == null) { mobile.MobileDiag.mark('atlas sem imagem: ' + key); return null; }\n"
-               "\t\tvar frames = FlxAtlasFrames.fromSparrow(imgForAtlas, (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));",
-               "\t\tvar frames = FlxAtlasFrames.fromSparrow((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (xmlExists ? File.getContent(xml) : getPath('images/$key.xml', library)));"),
-              ("\t\tvar imgForPacker = imageLoaded != null ? imageLoaded : image(key, library, allowGPU);\n"
-               "\t\tif (imgForPacker == null) { mobile.MobileDiag.mark('packer sem imagem: ' + key); return null; }\n"
-               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker(imgForPacker, (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));",
-               "\t\tvar frames = FlxAtlasFrames.fromSpriteSheetPacker((imageLoaded != null ? imageLoaded : image(key, library, allowGPU)), (txtExists ? File.getContent(txt) : getPath('images/$key.txt', library)));"),
+          patch('.haxelib/hxluau/git/source/luau/Lua.hx', [
+              ("        Lua.pushinteger(L, id);\n        Lua.pushcclosure(L, cpp.Callable.fromStaticFunction(callback_handler), fname, 1);",
+               "        Lua.pushstring(L, fname);\n        Lua.pushcclosure(L, cpp.Callable.fromStaticFunction(callback_handler), fname, 1);"),
           ])
+          # rastro no call(): onCreate achado ou nao, por script
+          patch('source/psychlua/FunkinLua.hx', [
+              ("\t\t\tLua.getglobal(lua, func);\n\t\t\tvar type:Int = Lua.type(lua, -1);",
+               "\t\t\tLua.getglobal(lua, func);\n\t\t\tvar type:Int = Lua.type(lua, -1);\n\t\t\tif (func == 'onCreate' || func == 'onCreatePost') mobile.MobileDiag.mark('luau call ' + func + ' tipo=' + type + ': ' + scriptName);"),
+          ])
+          print('v34 patches ok')
+          PY
+          python3 <<'PY'
+          # hxluau: as libs Android pre-compiladas vem como ponteiro
+          # Git LFS (133 bytes) no clone, nao servem. Os fontes do
+          # Luau estao no repo (project/luau/include/*.cpp): compila
+          # eles junto e tira a secao que linka a lib pre-compilada.
+          # Correcao v31: os fontes incluem "Luau/Common.h" etc, que
+          # nao estao em project/luau/include/Luau (faltam Common,
+          # Bytecode, DenseHash, Location...): esses headers vivem
+          # em vendor/luau/*/include. Sem essas pastas no include
+          # path dava fatal error 'Luau/Common.h' file not found.
+          import glob, os
+          p = '.haxelib/hxluau/git/project/Build.xml'
+          s = open(p).read()
+          files = sorted(glob.glob('.haxelib/hxluau/git/project/luau/include/*.cpp'))
+          # linit.cpp fora: o LuauInit.cpp do hxluau ja inclui ele
+          # (#include "linit.cpp"). Compilar os dois duplicava
+          # luaL_openlibs/luaL_sandbox/luaL_sandboxthread/
+          # luaL_newstate e o link caia com duplicate symbol.
+          files = [f for f in files if not f.endswith('/linit.cpp')]
+          assert len(files) >= 30, files
+          # project/luau/include so tem a VM. O LuauImpl.cpp chama
+          # luau_compile (Compiler/src/lcode.cpp), que depende do
+          # Ast inteiro: sem esses fontes o link caia com
+          # 'undefined symbol: luau_compile'. Common nao tem .cpp
+          # e CodeGen/VM vendor duplicariam a VM do project.
+          vendor = sorted(glob.glob('.haxelib/hxluau/git/vendor/luau/Ast/src/*.cpp')
+                          + glob.glob('.haxelib/hxluau/git/vendor/luau/Compiler/src/*.cpp'))
+          assert len(vendor) == 20, vendor
+          assert any(f.endswith('/Compiler/src/lcode.cpp') for f in vendor)
+          assert not any(f.endswith('/linit.cpp') for f in files)
+          for h in ('Common/include/Luau/Common.h', 'Common/include/Luau/Bytecode.h',
+                    'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
+                    'CodeGen/include/Luau/CodeGen.h'):
+              assert os.path.exists('.haxelib/hxluau/git/vendor/luau/' + h), h
+          incs = '<compilerflag value="-O2" /><compilerflag value="-DNDEBUG" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
+                         for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
+          tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
+          # Ast/Compiler exigem C++17 (std::optional em Luau/Ast.h);
+          # o hxcpp compila no padrao antigo e caia com 'no template
+          # named optional in namespace std'. cxx_standard por arquivo
+          # e o atributo que o hxcpp le pra gerar -std=c++17 so nesses
+          # 20 fontes vendor, sem mexer no resto do jogo.
+          # Mas o PCH do grupo haxe foi gerado em C++14: com -std=c++17
+          # o clang caia com 'C++14 was disabled in PCH file but is
+          # currently enabled'. Nao existe atributo no_pch no hxcpp;
+          # o mecanismo dele (Compiler.hx getArgs) e: arquivo com tags
+          # diferentes das do grupo nao recebe -include-pch. O atributo
+          # tag soma nas tags do grupo (BuildTool.hx), entao as flags
+          # do grupo continuam valendo e so o PCH sai desses 20 fontes.
+          tags += ''.join('<file name="${haxelib:hxluau}/vendor/luau/%s" cxx_standard="17" tag="luau17" />' % f.split('/vendor/luau/')[1] for f in vendor)
+          anchor = '<file name="${haxelib:hxluau}/source/hxluau/LuauInit.cpp" />'
+          assert s.count(anchor) >= 1
+          s = s.replace(anchor, anchor + tags, 1)
+          # So arm64-v8a, como o port VLKMODS: sem armeabi-v7a a
+          # compilacao nativa cai pela metade (era armv7 + arm64).
+          proj = open('Project.xml').read()
+          assert 'architecture' not in proj
+          arch = '<architecture name="arm64" if="android" /><architecture exclude="armv7" if="android" />'
+          assert proj.count('</project>') == 1
+          open('Project.xml', 'w').write(proj.replace('</project>', arch + '</project>'))
+          print('Project.xml so arm64 ok')
+          import re
+          s2 = re.sub(r'<section if="android">.*?</section>', '', s, flags=re.S)
+          assert s2 != s
+          assert s2.count('cxx_standard="17"') == len(vendor), s2.count('cxx_standard="17"')
+          assert s2.count('tag="luau17"') == len(vendor), s2.count('tag="luau17"')
+          open(p, 'w').write(s2)
+          print('hxluau Build.xml ok', len(files) + len(vendor), 'fontes Luau')
+          PY
+          python3 <<'PY'
+          # v32: APK v31 gerou, mas (1) .lua veio pulado por padrao,
+          # (2) ligado na aba Mobile crashou no primeiro script
+          # (breadcrumb 17/12 14:30: 'luau inicio:
+          # mods/qt-playable-mod/scripts/qt-gameover.lua' sem 'luau
+          # ok'), script GLOBAL de outro mod carregando no Deltafunk
+          # (runsGlobally: directoriesWithFile traz globais primeiro),
+          # e (3) stage castel-twon1 so existe como .lua, entao sem
+          # script rodando o cenario nao vem. Correcoes:
+          # - campo novo mobileLuauScriptsV32 ligado, forcado no
+          #   loadPrefs se o save nao tiver (save antigo/opcao aberta
+          #   na v31 gravava false por cima do padrao);
+          # - script global de OUTRO mod e pulado no mobile (rastro),
+          #   so o mod atual e mods/scripts/ rodam: um mod global
+          #   quebrado nao derruba a musica dos outros;
+          # - construtor do FunkinLua com rastro por etapa (doLua,
+          #   psychstuff, dostring, onCreate) e try/catch em cada
+          #   uma: erro Haxe pula o script (closed, lua=null) sem
+          #   fechar o app; crash nativo deixa a etapa na ultima
+          #   linha. Script lido por File.getContent+dostring (caminho
+          #   do cwd .PsychOnline, igual chart), nao dofile nativo.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v32 ok', path)
 
-          # Personagem: sem mark a cada load; fallback BF protegido
-          patch('source/objects/Character.hx', [
-              ("\t\tmobile.MobileDiag.mark('personagem json: ' + character + ' em ' + path);\n", ""),
-              ("\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
-               "\t\t\treturn cast Json.parse(Assets.getText(bfPath));",
-               "\t\t\ttry {\n"
-               "\t\t\t\tvar bfPath = Paths.getPreloadPath('characters/' + DEFAULT_CHARACTER + '.json');\n"
-               "\t\t\t\treturn cast Json.parse(Assets.getText(bfPath));\n"
-               "\t\t\t} catch (e2:Dynamic) {\n"
-               "\t\t\t\tmobile.MobileDiag.mark('personagem fallback ERRO: ' + e2);\n"
-               "\t\t\t\treturn null;\n"
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var mobileLuauScripts:Bool = true;',
+               'public var mobileLuauScripts:Bool = true;\n\tpublic var mobileLuauScriptsV32:Bool = true;'),
+              ("\t\tdata.arrowRGBMap ??= new Map();",
+               "\t\tif (!Reflect.hasField(FlxG.save.data, 'mobileLuauScriptsV32')) data.mobileLuauScriptsV32 = true;\n\t\tdata.arrowRGBMap ??= new Map();"),
+          ])
+          s = open('source/psychlua/FunkinLua.hx').read()
+          assert s.count('ClientPrefs.data.mobileLuauScripts') == 1
+          s = s.replace('ClientPrefs.data.mobileLuauScripts', 'ClientPrefs.data.mobileLuauScriptsV32')
+          open('source/psychlua/FunkinLua.hx', 'w').write(s)
+          patch('source/options/MobileSettingsSubState.hx', [
+              ("'mobileLuauScripts',", "'mobileLuauScriptsV32',"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ("if(file.toLowerCase().endsWith('.lua'))\n\t\t\t\t\t\tnew FunkinLua(folder + file);",
+               "if(file.toLowerCase().endsWith('.lua')) {\n"
+               "\t\t\t\t\t\tvar curMod:String = Mods.currentModDirectory;\n"
+               "\t\t\t\t\t\tif (curMod != null && curMod.length > 0 && folder.indexOf('mods/' + curMod + '/') == -1 && folder != 'mods/scripts/')\n"
+               "\t\t\t\t\t\t\tmobile.MobileDiag.mark('luau global outro mod pulado: ' + folder + file);\n"
+               "\t\t\t\t\t\telse new FunkinLua(folder + file);\n"
+               "\t\t\t\t\t}"),
+          ])
+          patch('source/psychlua/FunkinLua.hx', [
+              ("online.backend.LuaModuleSwap.doLua(lua, scriptName, () -> {\n\t\t\tstop();\n\t\t});",
+               "try { mobile.MobileDiag.mark('luau doLua: ' + scriptName); online.backend.LuaModuleSwap.doLua(lua, scriptName, () -> { stop(); }); mobile.MobileDiag.mark('luau doLua ok: ' + scriptName); }\n"
+               "\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO doLua: ' + scriptName + ' ' + e); this.scriptName = scriptName; closed = true; lua = null; return; }"),
+              ("\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);",
+               "\t\tif (!skipPsychStuff) {\n"
+               "\t\t\ttry { mobile.MobileDiag.mark('luau psychstuff: ' + scriptName); initPsychStuff(game); mobile.MobileDiag.mark('luau psychstuff ok: ' + scriptName); }\n"
+               "\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO psychstuff: ' + scriptName + ' ' + e); closed = true; lua = null; return; }\n"
+               "\t\t}"),
+              # chaves obrigatorias: sem elas o else seguinte fica solto
+              # (if(!isString) com duas instrucoes) e o Haxe cai com
+              # FunkinLua.hx:194 Expected }
+              ("\t\t\tif(!isString)\n\t\t\t\tresult = LuaL.dofile(lua, scriptName);",
+               "\t\t\tif(!isString) {\n"
+               "\t\t\t\tmobile.MobileDiag.mark('luau dostring: ' + scriptName);\n"
+               "\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }\n"
                "\t\t\t}"),
           ])
-
-          # Stage: sem mark a cada load
-          patch('source/backend/StageData.hx', [
-              ("\t\tmobile.MobileDiag.mark('stage json: ' + stage);\n", ""),
-          ])
-
-          # Auth: nunca concatenar applicationStorageDirectory (pode ser
-          # nulo no Android e derrubar na abertura); fallback e caminho
-          # relativo simples, dentro da pasta de trabalho (.PsychOnline)
-          p = 'source/online/network/Auth.hx'
-          s = open(p).read()
-          old = "catch (e:Dynamic) { savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; }"
-          assert s.count(old) == 2, s.count(old)
-          s = s.replace(old, "catch (e:Dynamic) { savePath = 'peo_auth.json'; }")
-          open(p, 'w').write(s)
-          print('v28 ok', p)
-          print('v28 patches ok')
+          print('v32 patches ok')
           PY
-          grep -n "imagem mod ERRO\|atlas sem imagem" source/backend/Paths.hx | head -4
+          python3 <<'PY'
+          # v32 perf: v31 travando no G34, versoes anteriores bem.
+          # Causa provavel na fonte: o bloco de stage da v31 fez
+          # modFolders varrer TODOS os mods instalados (readDirectory
+          # + isDirectory + exists em armazenamento externo) em TODA
+          # sonda que nao acha arquivo (imagem/som/fonte/...), e
+          # modFolders e chamado o tempo todo (Paths.hx:365 chama
+          # duas vezes seguidas). Correcao sem perder stage/.lua:
+          # busca extra so pra stages/, images/ e characters/, lista
+          # de mods cacheada uma vez, resultado (achado ou nao)
+          # cacheado por chave, e breadcrumb sem checar a pasta a
+          # cada escrita.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v32 perf ok', path)
+
+          patch('source/backend/Paths.hx', [
+              ("static public function modFolders(key:String, ?modDirectory:String) {",
+               "static var mobileModDirsCache:Array<String> = null;\n\tstatic var mobileModFoldersCache:Map<String, String> = new Map();\n\n\tstatic public function modFolders(key:String, ?modDirectory:String) {"),
+              ("\t\ttry {\n"
+               "\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\tfor (mod in Mods.getModDirectories()) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + cand); return cand; }\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }",
+               "\t\ttry {\n"
+               "\t\t\tif (key.startsWith('stages/') || key.startsWith('images/') || key.startsWith('characters/')) {\n"
+               "\t\t\t\tvar cacheKey:String = (modDirectory != null ? modDirectory : '') + '|' + key;\n"
+               "\t\t\t\tif (mobileModFoldersCache.exists(cacheKey)) { var cached:String = mobileModFoldersCache.get(cacheKey); if (cached.length > 0) return cached; }\n"
+               "\t\t\t\telse {\n"
+               "\t\t\t\t\tif (mobileModDirsCache == null) mobileModDirsCache = Mods.getModDirectories();\n"
+               "\t\t\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\t\t\tfor (mod in mobileModDirsCache) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\t\t\tvar found:String = '';\n"
+               "\t\t\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { found = cand; break; }\n"
+               "\t\t\t\t\tmobileModFoldersCache.set(cacheKey, found);\n"
+               "\t\t\t\t\tif (found.length > 0) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + found); return found; }\n"
+               "\t\t\t\t}\n"
+               "\t\t\t}\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }"),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("class MobileDiag\n{\n\tpublic static var crashed:Bool = false;",
+               "class MobileDiag\n{\n\tstatic var dirReady:Bool = false;\n\tpublic static var crashed:Bool = false;"),
+              ("\t\t\tvar dir = '/storage/emulated/0/.PsychOnline/crash';\n\t\t\tif (!FileSystem.exists(dir))\n\t\t\t\tFileSystem.createDirectory(dir);",
+               "\t\t\tvar dir = '/storage/emulated/0/.PsychOnline/crash';\n\t\t\tif (!dirReady) { if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir); dirReady = true; }"),
+          ])
+          print('v32 perf patches ok')
+          PY
+          python3 <<'PY'
+          # v33: auditoria completa do caminho Lua/Luau (pedido do
+          # Carlos: ajeitar tudo de script que possa crashar).
+          # Evidencia G34 17/12 15:28: breadcrumb para em 'luau
+          # dostring: mods/Tabi/stages/curse.lua', log SIGTRAP
+          # (TRAP_BRKPT), nao SIGABRT. SIGTRAP = LUAU_DEBUGBREAK =
+          # assert do Luau disparando: Common.h ativa LUAU_ASSERT
+          # quando NDEBUG nao esta definido, e o build Android sem
+          # -final e debug, entao os asserts da VM estavam ligados
+          # (port VLKMODS e release, asserts desligados). Correcao
+          # na raiz: -DNDEBUG nos fontes Luau (bloco hxluau acima).
+          # Segundo ponto: hxluau compila com optimizationLevel 2,
+          # que assume globais imutaveis; script Psych muta global
+          # o tempo todo (onCreate, variaveis). Baixa pra nivel 1
+          # com debugLevel 1 (erro de script com linha).
+          # Resto da auditoria, erro de script nunca fecha o app:
+          # - dostring dividido em loadstring + pcall com rastro
+          #   proprio (compilar vs executar), pilha zerada depois;
+          # - call(): pilha restaurada no fim e no catch (erro
+          #   repetido nao acumula valor na pilha ate estourar);
+          # - set(): guarda closed/null + try/catch;
+          # - stop(): idempotente, PlayState nulo nao derruba,
+          #   Lua.close protegido;
+          # - CallbackHandler: returnNil protegido (Convert dentro
+          #   do catch nao pode lancar de novo).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v33 ok', path)
+
+          patch('source/psychlua/FunkinLua.hx', [
+              # compilar (loadstring) separado de executar (pcall)
+              ("\t\t\t\tmobile.MobileDiag.mark('luau dostring: ' + scriptName);\n"
+               "\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }",
+               "\t\t\t\ttry { LuaL.setCompileOptions(1, 1, 0); mobile.MobileDiag.mark('luau loadstring: ' + scriptName); result = LuaL.loadstring(lua, File.getContent(scriptName)); mobile.MobileDiag.mark('luau loadstring ok ' + result + ': ' + scriptName); if (result == 0) { mobile.MobileDiag.mark('luau pcall: ' + scriptName); result = Lua.pcall(lua, 0, 0, 0); mobile.MobileDiag.mark('luau pcall ok ' + result + ': ' + scriptName); } } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }\n"
+               "\t\t\t\ttry { Lua.settop(lua, 0); } catch (e:Dynamic) {}"),
+              # call(): restaura a pilha no catch
+              ("\t\tcatch (e:Dynamic) {\n\t\t\tluaTrace('Lua (${scriptName}): ' + e);\n\t\t}",
+               "\t\tcatch (e:Dynamic) {\n\t\t\ttry { if (lua != null) Lua.settop(lua, 0); } catch (e2:Dynamic) {}\n\t\t\tluaTrace('Lua (${scriptName}): ' + e);\n\t\t}"),
+              # set(): guarda + try/catch
+              ("\tpublic inline function set(variable:String, data:Dynamic) {\n\t\t#if LUA_ALLOWED\n\t\tif(lua == null) {\n\t\t\treturn;\n\t\t}",
+               "\tpublic inline function set(variable:String, data:Dynamic) {\n\t\t#if LUA_ALLOWED\n\t\tif(lua == null || closed) {\n\t\t\treturn;\n\t\t}\n\t\ttry {"),
+              ("\t\tConvert.toLua(lua, data);\n\t\tLua.setglobal(lua, variable);\n\t\t#end\n\t}",
+               "\t\tConvert.toLua(lua, data);\n\t\tLua.setglobal(lua, variable);\n\t\t} catch (e:Dynamic) { try { Lua.settop(lua, 0); } catch (e2:Dynamic) {} }\n\t\t#end\n\t}"),
+              # stop(): PlayState nulo e close protegido
+              ("\t\tPlayState.instance.luaArray.remove(this);",
+               "\t\ttry { if (PlayState.instance != null) PlayState.instance.luaArray.remove(this); } catch (e:Dynamic) {}"),
+              ("\t\tLua.close(lua);",
+               "\t\ttry { Lua.close(lua); } catch (e:Dynamic) {}"),
+          ])
+          patch('source/psychlua/CallbackHandler.hx', [
+              ("\tstatic function returnNil(l:State) {\n\t\tConvert.toLua(l, null);\n\t\treturn 1;\n\t}",
+               "\tstatic function returnNil(l:State) {\n\t\ttry { Convert.toLua(l, null); return 1; } catch (e:Dynamic) { return 0; }\n\t}"),
+          ])
+          print('v33 patches ok')
+          PY
+          grep -n "mobileLuauScriptsV32\|luau ERRO\|outro mod pulado" source/backend/ClientPrefs.hx source/psychlua/FunkinLua.hx source/states/PlayState.hx | head
+          python3 <<'PY'
+          # v35 otimizacao (pedido Carlos 17/12: quedas de FPS ate
+          # em musica basica, sem tirar coisas importantes).
+          # Evidencia na fonte/Project.xml:
+          # 1) HXCPP_CHECK_POINTER/STACK_LINE/STACK_TRACE/CATCH_SEGV
+          #    ligados sem condicao: custo de debug em todo acesso a
+          #    ponteiro do jogo inteiro. Build release do port que
+          #    funciona nao carrega isso. Breadcrumb de erro fica.
+          # 2) window fps=120, mas o framerate mobile e 60
+          #    (ClientPrefs): stage renderizando o dobro a toa.
+          # 3) GC generacional comentado no Project.xml: pausas de
+          #    coleta menores, opcao padrao do hxcpp.
+          # 4) TouchNav.tick() todo frame montando nome de classe e
+          #    resolveClass (alocacao por frame): fora da gameplay
+          #    confere layout a cada 10 frames; na gameplay, sempre
+          #    (troca de teclas no meio da musica nao pode atrasar).
+          # 5) MobileDiag.mark abria/fechava arquivo a cada etapa do
+          #    loading (35+ preload, cada script): agora so grava
+          #    ERRO/CRASH. Rastro de erro continua, loading sem I/O.
+          # 6) antialiasing padrao desligado no mobile (opcao nas
+          #    configuracoes continua la pra quem quiser ligar).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v35 ok', path)
+
+          patch('Project.xml', [
+              ('\t<haxedef name="HXCPP_CHECK_POINTER"/>\n', ''),
+              ('\t<haxedef name="HXCPP_STACK_LINE"/>\n', ''),
+              ('\t<haxedef name="HXCPP_STACK_TRACE"/>\n', ''),
+              ('\t<haxedef name="HXCPP_CATCH_SEGV"/>\n', ''),
+              ('fps="120"', 'fps="60"'),
+              ('<!-- <haxedef name="HXCPP_GC_GENERATIONAL" /> -->',
+               '<haxedef name="HXCPP_GC_GENERATIONAL" />'),
+          ])
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var antialiasing:Bool = true;',
+               'public var antialiasing:Bool = #if mobile false #else true #end;'),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("\tpublic static function mark(msg:String):Void\n\t{\n",
+               "\tpublic static function mark(msg:String):Void\n\t{\n\t\tif (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0) return;\n"),
+          ])
+          patch('source/mobile/TouchNav.hx', [
+              ('\tvar curLayout:String = "?";',
+               '\tvar curLayout:String = "?";\n\tvar tickCount:Int = 0;'),
+              ("\tfunction tick():Void\n\t{\n\t\tmobile.MobileInput.tick();",
+               "\tfunction tick():Void\n\t{\n\t\tmobile.MobileInput.tick();\n\t\ttickCount++;\n\t\tif (curLayout.indexOf('play') != 0 && tickCount % 10 != 0) return;"),
+          ])
+          print('v35 patches ok')
+          PY
+          python3 <<'PY'
+          # v36: login persistente. O Auth lia/gravava em
+          # applicationStorageDirectory, que no Android nao e a pasta
+          # estavel do jogo (.PsychOnline, onde os mods vivem) e pode
+          # vir vazio; gravar num lugar e ler de outro deslogava ao
+          # fechar. Agora caminho unico: .PsychOnline/peo_auth.json
+          # (fallback pasta interna com barra garantida), gravado na
+          # hora do login (v20/v25) e lido na abertura, com rastro
+          # login salvo/carregado sem token. Migra arquivo antigo se
+          # existir no caminho velho.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v36 ok', path)
+
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0) return;"),
+          ])
+          patch('source/online/network/Auth.hx', [
+              ("    private static var savePath:String;",
+               "    private static var savePath:String;\n\n"
+               "\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext + '/peo_auth.json'; } catch (e:Dynamic) {} \n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}"),
+              ("\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "\t\tsavePath = authPath();\n"
+               "\t\ttry { var oldPath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; "
+               "if (oldPath != savePath && !FileSystem.exists(savePath) && FileSystem.exists(oldPath)) "
+               "File.saveContent(savePath, File.getContent(oldPath)); } catch (e:Dynamic) {}"),
+              ("\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;",
+               "\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;\n"
+               "\t\tmobile.MobileDiag.mark(authID != null && authToken != null ? 'login carregado' : 'login sem conta');"),
+              ("if (savePath == null) savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "if (savePath == null) savePath = authPath();"),
+              ("\t\tif (!FileSystem.exists(Path.directory(savePath)))\n\t\t\tFileSystem.createDirectory(Path.directory(savePath));",
+               "\t\tvar dir = Path.directory(savePath);\n"
+               "\t\tif (dir != '' && !FileSystem.exists(dir))\n\t\t\tFileSystem.createDirectory(dir);"),
+              ("\t\tif (saveData.id == null || saveData.token == null) {",
+               "\t\tif (savePath == null) savePath = authPath();\n"
+               "\t\tif (saveData == null || saveData.id == null || saveData.token == null) {"),
+          ])
+          print('v36 patches ok')
+          PY
+          python3 <<'PY'
+          # v37: hitbox + HUD copiando o port VLKMODS (layouts
+          # mobile-real/Hitbox, Button, DPad extraidos do APK).
+          # Hitbox Default: 4 faixas 320x720 de altura cheia, cores
+          # C24B99/00FFFF/12FA05/F9393F; Mania: faixas altura cheia
+          # dividindo 1280, paleta com amarelo FFE600. Problemas da
+          # implementacao atual corrigidos:
+          # 1) HUD ancorava nas bordas da TELA (stageWidth), fora do
+          #    quadrado 16:9 do jogo quando ha barras pretas. Agora
+          #    toda coordenada 1280x720 dos layouts mapeia pra dentro
+          #    do gameRect: botao nenhum fora da area do jogo.
+          # 2) laneAt tinha retangulo morto no topo direito (28%x16%)
+          #    onde nota nao respondia. Agora so os circulos reais
+          #    pause/chat/taunt nao apertam faixa.
+          # 3) Deslizar o dedo trocava de faixa: dedo tremendo soltava
+          #    hold e apertava vizinha. No port cada hitbox e um
+          #    botao: toque trava na faixa onde comecou ate soltar.
+          # 4) Visual apagava com um dedo ainda na faixa (sem contagem).
+          # 5) Opacidade da aba Mobile era limitada a 0.16: slider
+          #    quase nao mudava nada. Agora vale o valor escolhido.
+          # 6) Botao de HUD soltado fora do circulo ficava segurado:
+          #    TOUCH_END no stage libera pelo touchPointID.
+          # 7) justPressed expirava em 2 ticks: com queda de FPS o
+          #    toque podia sumir antes do PlayState ler. Agora 5.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      old2 = chr(10).join(chr(9) + l for l in old.split(chr(10)))
+                      new2 = chr(10).join(chr(9) + l for l in new.split(chr(10)))
+                      assert s.count(old2) == 1, (path, old[:70], s.count(old), s.count(old2))
+                      old, new = old2, new2
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v37 ok', path)
+
+          patch('source/mobile/TouchNav.hx', [
+              ('\tvar touchLane:Map<Int, String> = new Map();',
+               '\tvar touchLane:Map<Int, String> = new Map();\n\tvar laneCount:Map<String, Int> = new Map();\n\tvar touchCodes:Map<Int, Array<Int>> = new Map();'),
+              ('stage.addEventListener(TouchEvent.TOUCH_MOVE, onTouchStage, true);',
+               'stage.addEventListener(TouchEvent.TOUCH_MOVE, onTouchMoveStage, true);'),
+              # 1) HUD dentro do gameRect 16:9
+              ("\tvar w:Float = stage.stageWidth;\n\tvar h:Float = stage.stageHeight;\n\tvar u:Float = h / 720;\n\tif (r == null)\n\t\tr = 58;\n\tvar x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;",
+               "\tvar rect = gameRect();\n\tvar u:Float = rect[3] / 720;\n\tif (r == null)\n\t\tr = 58;\n\tvar x:Float = rect[0] + cx / 1280 * rect[2];"),
+              ("\tb.x = x;\n\tb.y = cy * u;",
+               "\tb.x = x;\n\tb.y = rect[1] + cy / 720 * rect[3];"),
+              # 6) botao libera pelo touchPointID mesmo soltando fora
+              ("\tvar down = function(e:Event)\n\t{\n\t\te.stopPropagation();\n\t\tfor (c in codes)\n\t\t\tpress(c);\n\t};",
+               "\tvar down = function(e:Event)\n\t{\n\t\te.stopPropagation();\n\t\tif (Std.isOfType(e, TouchEvent)) touchCodes.set(cast(e, TouchEvent).touchPointID, codes);\n\t\tfor (c in codes)\n\t\t\tpress(c);\n\t};"),
+              # 5) opacidade real do slider + paleta Mania
+              ("\t\tvar showAlpha = opacity * 0.45;\n\t\tif (showAlpha > 0.16) showAlpha = 0.16;\n\t\tif (showAlpha < 0.03) showAlpha = 0.03;",
+               "\t\tvar showAlpha = opacity;"),
+              ("overlay.graphics.beginFill(color, 0.55);",
+               "overlay.graphics.beginFill(color, opacity > 0 ? Math.min(1, opacity + 0.25) : 0);"),
+              ('var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F];',
+               'var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F, 0xFFE600];'),
+              # 2) so circulos reais dos botoes do topo nao apertam faixa
+              ("\t// canto dos botoes do topo (pause/chat/taunt) nao aperta faixa\n\tif (stageY < rect[1] + rect[3] * 0.16 && stageX > rect[0] + rect[2] * 0.72)\n\t\treturn null;",
+               "\tvar u:Float = rect[3] / 720;\n\tfor (cx in [1214, 1094, 974])\n\t{\n\t\tvar bx = rect[0] + cx / 1280 * rect[2];\n\t\tvar by = rect[1] + 61 / 720 * rect[3];\n\t\tvar dx = stageX - bx;\n\t\tvar dy = stageY - by;\n\t\tif (dx * dx + dy * dy < 50 * u * 50 * u) return null;\n\t}"),
+              # 4) visual com contagem de dedos por faixa
+              ('ov.visible = down;',
+               '{ var n = (laneCount.exists(id) ? laneCount.get(id) : 0) + (down ? 1 : -1); if (n < 0) n = 0; laneCount.set(id, n); ov.visible = n > 0; }'),
+              # 3) toque trava na faixa; mover nao troca; fim libera tudo
+              ("\tfunction onTouchStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tvar id = laneAt(e.stageX, e.stageY);\n\t\tvar old = touchLane.get(e.touchPointID);\n\t\tif (old == id)\n\t\t\treturn;\n\t\tif (old != null)\n\t\t{\n\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t\tif (id != null)",
+               "\tfunction onTouchMoveStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t}\n\n\tfunction onTouchStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tif (touchLane.exists(e.touchPointID)) return;\n\t\tvar id = laneAt(e.stageX, e.stageY);\n\t\tif (id != null)"),
+              ("\tfunction onTouchEndStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();",
+               "\tfunction onTouchEndStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tvar codes = touchCodes.get(e.touchPointID);\n\t\tif (codes != null) { touchCodes.remove(e.touchPointID); for (c in codes) release(c); }"),
+              ('laneOverlays = new Map();\n\ttouchLane = new Map();',
+               'laneOverlays = new Map();\n\ttouchLane = new Map();\n\tlaneCount = new Map();'),
+          ])
+          patch('source/mobile/MobileInput.hx', [
+              ('tickCount - e[0] > 2', 'tickCount - e[0] > 5'),
+          ])
+          print('v37 patches ok')
+          PY
+          python3 <<'PY'
+          # Correcao do crash da v36 (log 2026-12-17 18:21):
+          # Exception [file_open,/storage/emulated/0/.PsychOnline/peo_auth.json]
+          # e Finished main function logo na abertura. A pasta externa
+          # existe, mas sem permissao de arquivos liberada ainda o
+          # generateSave() da v36 tentava criar peo_auth.json nela
+          # fora de try/catch e fechava o app antes do menu/musica.
+          # Agora nenhum IO de login derruba o jogo: escrita externa
+          # que falhar cai pra pasta interna, e authPath() prefere o
+          # arquivo que ja existe (externo ou interno) na abertura.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v37 login ok', path)
+
+          patch('source/online/network/Auth.hx', [
+              # authPath: arquivo existente manda; sem arquivo, externo
+              # so se a pasta existir (escrita protegida abaixo)
+              ("\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext + '/peo_auth.json'; } catch (e:Dynamic) {} \n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}",
+               "\tstatic function internalAuthPath():String {\n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}\n"
+               "\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline/peo_auth.json';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext; } catch (e:Dynamic) {}\n"
+               "\t\tvar internal = internalAuthPath();\n"
+               "\t\ttry { if (FileSystem.exists(internal)) return internal; } catch (e:Dynamic) {}\n"
+               "\t\ttry { if (FileSystem.exists('/storage/emulated/0/.PsychOnline')) return ext; } catch (e:Dynamic) {}\n"
+               "\t\treturn internal;\n"
+               "\t}\n"
+               "\tstatic function writeAuth(content:String):Bool {\n"
+               "\t\ttry { File.saveContent(savePath, content); return true; } catch (e:Dynamic) {}\n"
+               "\t\tvar internal = internalAuthPath();\n"
+               "\t\tif (internal == savePath) { mobile.MobileDiag.mark('login ERRO salvar'); return false; }\n"
+               "\t\tsavePath = internal;\n"
+               "\t\ttry { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); File.saveContent(savePath, content); mobile.MobileDiag.mark('login salvo interno'); return true; } catch (e:Dynamic) { mobile.MobileDiag.mark('login ERRO salvar'); return false; }\n"
+               "\t}"),
+              # migracao legada fora de try derrubava igual
+              ("\t\tif (FileSystem.exists(legacyPath)) {\n"
+               "\t\t\tFile.saveContent(savePath, File.getContent(legacyPath));\n"
+               "\t\t\tFileSystem.deleteFile(legacyPath);",
+               "\t\ttry { if (FileSystem.exists(legacyPath)) {\n"
+               "\t\t\twriteAuth(File.getContent(legacyPath));\n"
+               "\t\t\ttry { FileSystem.deleteFile(legacyPath); } catch (e:Dynamic) {}"),
+              ("\t\t\tLog.info('migrated auth data');\n\t\t}",
+               "\t\t\tLog.info('migrated auth data');\n\t\t} } catch (e:Dynamic) {}"),
+              # exists/generateSave na abertura protegidos
+              ("\t\tif (!FileSystem.exists(savePath))\n\t\t\tgenerateSave();",
+               "\t\tvar authExists = false;\n"
+               "\t\ttry { authExists = FileSystem.exists(savePath); } catch (e:Dynamic) {}\n"
+               "\t\tif (!authExists) generateSave();"),
+              # generateSave: criar pasta e arquivo sem derrubar
+              ("\t\tvar dir = Path.directory(savePath);\n"
+               "\t\tif (dir != '' && !FileSystem.exists(dir))\n"
+               "\t\t\tFileSystem.createDirectory(dir);",
+               "\t\ttry { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {}"),
+              ("\t\tFile.saveContent(savePath, Json.stringify({\n"
+               "            id: null,\n"
+               "            token: null\n"
+               "        }));",
+               "\t\twriteAuth(Json.stringify({id: null, token: null}));"),
+              # save() na hora do login protegido, com fallback interno
+              ("File.saveContent(savePath, Json.stringify(saveData)); mobile.MobileDiag.mark('login salvo na hora'); }",
+               "if (writeAuth(Json.stringify(saveData))) mobile.MobileDiag.mark('login salvo na hora'); }"),
+              ("\t\tif ((saveData.id == null || saveData.token == null) && FileSystem.exists(savePath))\n"
+               "\t\t\tFileSystem.deleteFile(savePath);",
+               "\t\tif (saveData.id == null || saveData.token == null) { try { if (FileSystem.exists(savePath)) FileSystem.deleteFile(savePath); } catch (e:Dynamic) {} }"),
+              ("else if (saveData.id != null && saveData.token != null) { if (!FileSystem.exists(Path.directory(savePath))) FileSystem.createDirectory(Path.directory(savePath)); ",
+               "else if (saveData.id != null && saveData.token != null) { try { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {} "),
+              # saveClose protegido
+              ("\t\t\tFile.saveContent(savePath, Json.stringify(saveData));\n"
+               "\t\t\tLog.info(\"Saved Auth Credentials...\");",
+               "\t\t\tif (writeAuth(Json.stringify(saveData))) Log.info(\"Saved Auth Credentials...\");"),
+          ])
+          print('v37 login patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1714,4 +2091,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk25 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk34 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
