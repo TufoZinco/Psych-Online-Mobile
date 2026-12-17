@@ -1429,6 +1429,49 @@ jobs:
           print('v31 patches ok')
           PY
           grep -rn "luau\|mobileLuauScripts" source/import.hx source/psychlua/FunkinLua.hx Project.xml | head
+          python3 <<'PY'
+          # v31 stage: cenario de mod nao carregava, so o base.
+          # Causas na fonte: (1) modFolders so procura no mod atual e
+          # nos globais, sem a variante assets/ (Psych 1.0:
+          # mods/<mod>/assets/stages|images) e sem os outros mods
+          # instalados; stage json/imagem fora disso volta nulo e o
+          # PlayState cai no dummy/base. (2) objetos do stage sao
+          # adicionados com currentModDirectory do mod da musica, nao
+          # do mod do stage (stageModDir, usado so pros scripts).
+          # Correcao protegida: busca extra em try/catch (erro vira
+          # nao-encontrado, nunca fecha), rastro stage
+          # procurado/encontrado, e objetos lidos com stageModDir.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v31 stage ok', path)
+
+          patch('source/backend/Paths.hx', [
+              ("\t\t}\n\t\treturn 'mods/' + key;\n\t}\n\t#end\n\n\tpublic static function loadAnimateAtlas",
+               "\t\t}\n"
+               "\t\ttry {\n"
+               "\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\tfor (mod in Mods.getModDirectories()) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\tfor (cand in extra) if (FileSystem.exists(cand)) { if (key.startsWith('stages/')) mobile.MobileDiag.mark('stage encontrado: ' + cand); return cand; }\n"
+               "\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('stage busca ERRO: ' + key); }\n"
+               "\t\tif (key.startsWith('stages/')) mobile.MobileDiag.mark('stage nao encontrado: ' + key + ' mod=' + Mods.currentModDirectory);\n"
+               "\t\treturn 'mods/' + key;\n\t}\n\t#end\n\n\tpublic static function loadAnimateAtlas"),
+          ])
+          patch('source/backend/StageData.hx', [
+              ("var modPath:String = Paths.modFolders('stages/' + stage + '.json');",
+               "mobile.MobileDiag.mark('stage procurado: stages/' + stage + '.json mod=' + Mods.currentModDirectory);\n\t\tvar modPath:String = Paths.modFolders('stages/' + stage + '.json');"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ("var list:Map<String, FlxSprite> = StageData.addObjectsToState(stageData.objects, !stageData.hide_girlfriend ? gfGroup : null, dadGroup, boyfriendGroup, this);",
+               "Mods.currentModDirectory = stageModDir;\n\t\t\t\tvar list:Map<String, FlxSprite> = StageData.addObjectsToState(stageData.objects, !stageData.hide_girlfriend ? gfGroup : null, dadGroup, boyfriendGroup, this);\n\t\t\t\tMods.currentModDirectory = oldModDir;"),
+          ])
+          print('v31 stage patches ok')
+          PY
+          grep -n "stage procurado\|stage encontrado\|stageModDir" source/backend/StageData.hx source/backend/Paths.hx source/states/PlayState.hx | head
           haxelib git hxluau https://github.com/Ajwyunsx/hxluau --quiet
           python3 <<'PY'
           # hxluau: as libs Android pre-compiladas vem como ponteiro
