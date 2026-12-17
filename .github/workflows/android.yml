@@ -1886,6 +1886,168 @@ jobs:
           ])
           print('v36 patches ok')
           PY
+          python3 <<'PY'
+          # v37: hitbox + HUD copiando o port VLKMODS (layouts
+          # mobile-real/Hitbox, Button, DPad extraidos do APK).
+          # Hitbox Default: 4 faixas 320x720 de altura cheia, cores
+          # C24B99/00FFFF/12FA05/F9393F; Mania: faixas altura cheia
+          # dividindo 1280, paleta com amarelo FFE600. Problemas da
+          # implementacao atual corrigidos:
+          # 1) HUD ancorava nas bordas da TELA (stageWidth), fora do
+          #    quadrado 16:9 do jogo quando ha barras pretas. Agora
+          #    toda coordenada 1280x720 dos layouts mapeia pra dentro
+          #    do gameRect: botao nenhum fora da area do jogo.
+          # 2) laneAt tinha retangulo morto no topo direito (28%x16%)
+          #    onde nota nao respondia. Agora so os circulos reais
+          #    pause/chat/taunt nao apertam faixa.
+          # 3) Deslizar o dedo trocava de faixa: dedo tremendo soltava
+          #    hold e apertava vizinha. No port cada hitbox e um
+          #    botao: toque trava na faixa onde comecou ate soltar.
+          # 4) Visual apagava com um dedo ainda na faixa (sem contagem).
+          # 5) Opacidade da aba Mobile era limitada a 0.16: slider
+          #    quase nao mudava nada. Agora vale o valor escolhido.
+          # 6) Botao de HUD soltado fora do circulo ficava segurado:
+          #    TOUCH_END no stage libera pelo touchPointID.
+          # 7) justPressed expirava em 2 ticks: com queda de FPS o
+          #    toque podia sumir antes do PlayState ler. Agora 5.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      old2 = chr(10).join(chr(9) + l for l in old.split(chr(10)))
+                      new2 = chr(10).join(chr(9) + l for l in new.split(chr(10)))
+                      assert s.count(old2) == 1, (path, old[:70], s.count(old), s.count(old2))
+                      old, new = old2, new2
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v37 ok', path)
+
+          patch('source/mobile/TouchNav.hx', [
+              ('\tvar touchLane:Map<Int, String> = new Map();',
+               '\tvar touchLane:Map<Int, String> = new Map();\n\tvar laneCount:Map<String, Int> = new Map();\n\tvar touchCodes:Map<Int, Array<Int>> = new Map();'),
+              ('stage.addEventListener(TouchEvent.TOUCH_MOVE, onTouchStage, true);',
+               'stage.addEventListener(TouchEvent.TOUCH_MOVE, onTouchMoveStage, true);'),
+              # 1) HUD dentro do gameRect 16:9
+              ("\tvar w:Float = stage.stageWidth;\n\tvar h:Float = stage.stageHeight;\n\tvar u:Float = h / 720;\n\tif (r == null)\n\t\tr = 58;\n\tvar x:Float = cx > 640 ? w - (1280 - cx) * u : cx * u;",
+               "\tvar rect = gameRect();\n\tvar u:Float = rect[3] / 720;\n\tif (r == null)\n\t\tr = 58;\n\tvar x:Float = rect[0] + cx / 1280 * rect[2];"),
+              ("\tb.x = x;\n\tb.y = cy * u;",
+               "\tb.x = x;\n\tb.y = rect[1] + cy / 720 * rect[3];"),
+              # 6) botao libera pelo touchPointID mesmo soltando fora
+              ("\tvar down = function(e:Event)\n\t{\n\t\te.stopPropagation();\n\t\tfor (c in codes)\n\t\t\tpress(c);\n\t};",
+               "\tvar down = function(e:Event)\n\t{\n\t\te.stopPropagation();\n\t\tif (Std.isOfType(e, TouchEvent)) touchCodes.set(cast(e, TouchEvent).touchPointID, codes);\n\t\tfor (c in codes)\n\t\t\tpress(c);\n\t};"),
+              # 5) opacidade real do slider + paleta Mania
+              ("\t\tvar showAlpha = opacity * 0.45;\n\t\tif (showAlpha > 0.16) showAlpha = 0.16;\n\t\tif (showAlpha < 0.03) showAlpha = 0.03;",
+               "\t\tvar showAlpha = opacity;"),
+              ("overlay.graphics.beginFill(color, 0.55);",
+               "overlay.graphics.beginFill(color, opacity > 0 ? Math.min(1, opacity + 0.25) : 0);"),
+              ('var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F];',
+               'var colors = [0xC24B99, 0x00FFFF, 0x12FA05, 0xF9393F, 0xFFE600];'),
+              # 2) so circulos reais dos botoes do topo nao apertam faixa
+              ("\t// canto dos botoes do topo (pause/chat/taunt) nao aperta faixa\n\tif (stageY < rect[1] + rect[3] * 0.16 && stageX > rect[0] + rect[2] * 0.72)\n\t\treturn null;",
+               "\tvar u:Float = rect[3] / 720;\n\tfor (cx in [1214, 1094, 974])\n\t{\n\t\tvar bx = rect[0] + cx / 1280 * rect[2];\n\t\tvar by = rect[1] + 61 / 720 * rect[3];\n\t\tvar dx = stageX - bx;\n\t\tvar dy = stageY - by;\n\t\tif (dx * dx + dy * dy < 50 * u * 50 * u) return null;\n\t}"),
+              # 4) visual com contagem de dedos por faixa
+              ('ov.visible = down;',
+               '{ var n = (laneCount.exists(id) ? laneCount.get(id) : 0) + (down ? 1 : -1); if (n < 0) n = 0; laneCount.set(id, n); ov.visible = n > 0; }'),
+              # 3) toque trava na faixa; mover nao troca; fim libera tudo
+              ("\tfunction onTouchStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tvar id = laneAt(e.stageX, e.stageY);\n\t\tvar old = touchLane.get(e.touchPointID);\n\t\tif (old == id)\n\t\t\treturn;\n\t\tif (old != null)\n\t\t{\n\t\t\tmobile.MobileInput.set(old, false);\n\t\t\tsetLaneVisual(old, false);\n\t\t\ttouchLane.remove(e.touchPointID);\n\t\t}\n\t\tif (id != null)",
+               "\tfunction onTouchMoveStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t}\n\n\tfunction onTouchStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tif (touchLane.exists(e.touchPointID)) return;\n\t\tvar id = laneAt(e.stageX, e.stageY);\n\t\tif (id != null)"),
+              ("\tfunction onTouchEndStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();",
+               "\tfunction onTouchEndStage(e:TouchEvent):Void\n\t{\n\t\tlastTouchMs = Date.now().getTime();\n\t\tvar codes = touchCodes.get(e.touchPointID);\n\t\tif (codes != null) { touchCodes.remove(e.touchPointID); for (c in codes) release(c); }"),
+              ('laneOverlays = new Map();\n\ttouchLane = new Map();',
+               'laneOverlays = new Map();\n\ttouchLane = new Map();\n\tlaneCount = new Map();'),
+          ])
+          patch('source/mobile/MobileInput.hx', [
+              ('tickCount - e[0] > 2', 'tickCount - e[0] > 5'),
+          ])
+          print('v37 patches ok')
+          PY
+          python3 <<'PY'
+          # Correcao do crash da v36 (log 2026-12-17 18:21):
+          # Exception [file_open,/storage/emulated/0/.PsychOnline/peo_auth.json]
+          # e Finished main function logo na abertura. A pasta externa
+          # existe, mas sem permissao de arquivos liberada ainda o
+          # generateSave() da v36 tentava criar peo_auth.json nela
+          # fora de try/catch e fechava o app antes do menu/musica.
+          # Agora nenhum IO de login derruba o jogo: escrita externa
+          # que falhar cai pra pasta interna, e authPath() prefere o
+          # arquivo que ja existe (externo ou interno) na abertura.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v37 login ok', path)
+
+          patch('source/online/network/Auth.hx', [
+              # authPath: arquivo existente manda; sem arquivo, externo
+              # so se a pasta existir (escrita protegida abaixo)
+              ("\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext + '/peo_auth.json'; } catch (e:Dynamic) {} \n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}",
+               "\tstatic function internalAuthPath():String {\n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}\n"
+               "\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline/peo_auth.json';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext; } catch (e:Dynamic) {}\n"
+               "\t\tvar internal = internalAuthPath();\n"
+               "\t\ttry { if (FileSystem.exists(internal)) return internal; } catch (e:Dynamic) {}\n"
+               "\t\ttry { if (FileSystem.exists('/storage/emulated/0/.PsychOnline')) return ext; } catch (e:Dynamic) {}\n"
+               "\t\treturn internal;\n"
+               "\t}\n"
+               "\tstatic function writeAuth(content:String):Bool {\n"
+               "\t\ttry { File.saveContent(savePath, content); return true; } catch (e:Dynamic) {}\n"
+               "\t\tvar internal = internalAuthPath();\n"
+               "\t\tif (internal == savePath) { mobile.MobileDiag.mark('login ERRO salvar'); return false; }\n"
+               "\t\tsavePath = internal;\n"
+               "\t\ttry { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); File.saveContent(savePath, content); mobile.MobileDiag.mark('login salvo interno'); return true; } catch (e:Dynamic) { mobile.MobileDiag.mark('login ERRO salvar'); return false; }\n"
+               "\t}"),
+              # migracao legada fora de try derrubava igual
+              ("\t\tif (FileSystem.exists(legacyPath)) {\n"
+               "\t\t\tFile.saveContent(savePath, File.getContent(legacyPath));\n"
+               "\t\t\tFileSystem.deleteFile(legacyPath);",
+               "\t\ttry { if (FileSystem.exists(legacyPath)) {\n"
+               "\t\t\twriteAuth(File.getContent(legacyPath));\n"
+               "\t\t\ttry { FileSystem.deleteFile(legacyPath); } catch (e:Dynamic) {}"),
+              ("\t\t\tLog.info('migrated auth data');\n\t\t}",
+               "\t\t\tLog.info('migrated auth data');\n\t\t} } catch (e:Dynamic) {}"),
+              # exists/generateSave na abertura protegidos
+              ("\t\tif (!FileSystem.exists(savePath))\n\t\t\tgenerateSave();",
+               "\t\tvar authExists = false;\n"
+               "\t\ttry { authExists = FileSystem.exists(savePath); } catch (e:Dynamic) {}\n"
+               "\t\tif (!authExists) generateSave();"),
+              # generateSave: criar pasta e arquivo sem derrubar
+              ("\t\tvar dir = Path.directory(savePath);\n"
+               "\t\tif (dir != '' && !FileSystem.exists(dir))\n"
+               "\t\t\tFileSystem.createDirectory(dir);",
+               "\t\ttry { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {}"),
+              ("\t\tFile.saveContent(savePath, Json.stringify({\n"
+               "            id: null,\n"
+               "            token: null\n"
+               "        }));",
+               "\t\twriteAuth(Json.stringify({id: null, token: null}));"),
+              # save() na hora do login protegido, com fallback interno
+              ("File.saveContent(savePath, Json.stringify(saveData)); mobile.MobileDiag.mark('login salvo na hora'); }",
+               "if (writeAuth(Json.stringify(saveData))) mobile.MobileDiag.mark('login salvo na hora'); }"),
+              ("\t\tif ((saveData.id == null || saveData.token == null) && FileSystem.exists(savePath))\n"
+               "\t\t\tFileSystem.deleteFile(savePath);",
+               "\t\tif (saveData.id == null || saveData.token == null) { try { if (FileSystem.exists(savePath)) FileSystem.deleteFile(savePath); } catch (e:Dynamic) {} }"),
+              ("else if (saveData.id != null && saveData.token != null) { if (!FileSystem.exists(Path.directory(savePath))) FileSystem.createDirectory(Path.directory(savePath)); ",
+               "else if (saveData.id != null && saveData.token != null) { try { var dir = Path.directory(savePath); if (dir != '' && !FileSystem.exists(dir)) FileSystem.createDirectory(dir); } catch (e:Dynamic) {} "),
+              # saveClose protegido
+              ("\t\t\tFile.saveContent(savePath, Json.stringify(saveData));\n"
+               "\t\t\tLog.info(\"Saved Auth Credentials...\");",
+               "\t\t\tif (writeAuth(Json.stringify(saveData))) Log.info(\"Saved Auth Credentials...\");"),
+          ])
+          print('v37 login patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1929,4 +2091,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk33 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk34 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
