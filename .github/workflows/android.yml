@@ -1525,7 +1525,7 @@ jobs:
                     'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
                     'CodeGen/include/Luau/CodeGen.h'):
               assert os.path.exists('.haxelib/hxluau/git/vendor/luau/' + h), h
-          incs = '<compilerflag value="-O2" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
+          incs = '<compilerflag value="-O2" /><compilerflag value="-DNDEBUG" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
                          for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
           tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
           # Ast/Compiler exigem C++17 (std::optional em Luau/Ast.h);
@@ -1685,6 +1685,65 @@ jobs:
           ])
           print('v32 perf patches ok')
           PY
+          python3 <<'PY'
+          # v33: auditoria completa do caminho Lua/Luau (pedido do
+          # Carlos: ajeitar tudo de script que possa crashar).
+          # Evidencia G34 17/12 15:28: breadcrumb para em 'luau
+          # dostring: mods/Tabi/stages/curse.lua', log SIGTRAP
+          # (TRAP_BRKPT), nao SIGABRT. SIGTRAP = LUAU_DEBUGBREAK =
+          # assert do Luau disparando: Common.h ativa LUAU_ASSERT
+          # quando NDEBUG nao esta definido, e o build Android sem
+          # -final e debug, entao os asserts da VM estavam ligados
+          # (port VLKMODS e release, asserts desligados). Correcao
+          # na raiz: -DNDEBUG nos fontes Luau (bloco hxluau acima).
+          # Segundo ponto: hxluau compila com optimizationLevel 2,
+          # que assume globais imutaveis; script Psych muta global
+          # o tempo todo (onCreate, variaveis). Baixa pra nivel 1
+          # com debugLevel 1 (erro de script com linha).
+          # Resto da auditoria, erro de script nunca fecha o app:
+          # - dostring dividido em loadstring + pcall com rastro
+          #   proprio (compilar vs executar), pilha zerada depois;
+          # - call(): pilha restaurada no fim e no catch (erro
+          #   repetido nao acumula valor na pilha ate estourar);
+          # - set(): guarda closed/null + try/catch;
+          # - stop(): idempotente, PlayState nulo nao derruba,
+          #   Lua.close protegido;
+          # - CallbackHandler: returnNil protegido (Convert dentro
+          #   do catch nao pode lancar de novo).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v33 ok', path)
+
+          patch('source/psychlua/FunkinLua.hx', [
+              # compilar (loadstring) separado de executar (pcall)
+              ("\t\t\t\tmobile.MobileDiag.mark('luau dostring: ' + scriptName);\n"
+               "\t\t\t\ttry { result = LuaL.dostring(lua, File.getContent(scriptName)); } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }",
+               "\t\t\t\ttry { LuaL.setCompileOptions(1, 1, 0); mobile.MobileDiag.mark('luau loadstring: ' + scriptName); result = LuaL.loadstring(lua, File.getContent(scriptName)); mobile.MobileDiag.mark('luau loadstring ok ' + result + ': ' + scriptName); if (result == 0) { mobile.MobileDiag.mark('luau pcall: ' + scriptName); result = Lua.pcall(lua, 0, 0, 0); mobile.MobileDiag.mark('luau pcall ok ' + result + ': ' + scriptName); } } catch (e:Dynamic) { mobile.MobileDiag.mark('luau ERRO dostring: ' + scriptName + ' ' + e); result = 1; }\n"
+               "\t\t\t\ttry { Lua.settop(lua, 0); } catch (e:Dynamic) {}"),
+              # call(): restaura a pilha no catch
+              ("\t\tcatch (e:Dynamic) {\n\t\t\tluaTrace('Lua (${scriptName}): ' + e);\n\t\t}",
+               "\t\tcatch (e:Dynamic) {\n\t\t\ttry { if (lua != null) Lua.settop(lua, 0); } catch (e2:Dynamic) {}\n\t\t\tluaTrace('Lua (${scriptName}): ' + e);\n\t\t}"),
+              # set(): guarda + try/catch
+              ("\tpublic inline function set(variable:String, data:Dynamic) {\n\t\t#if LUA_ALLOWED\n\t\tif(lua == null) {\n\t\t\treturn;\n\t\t}",
+               "\tpublic inline function set(variable:String, data:Dynamic) {\n\t\t#if LUA_ALLOWED\n\t\tif(lua == null || closed) {\n\t\t\treturn;\n\t\t}\n\t\ttry {"),
+              ("\t\tConvert.toLua(lua, data);\n\t\tLua.setglobal(lua, variable);\n\t\t#end\n\t}",
+               "\t\tConvert.toLua(lua, data);\n\t\tLua.setglobal(lua, variable);\n\t\t} catch (e:Dynamic) { try { Lua.settop(lua, 0); } catch (e2:Dynamic) {} }\n\t\t#end\n\t}"),
+              # stop(): PlayState nulo e close protegido
+              ("\t\tPlayState.instance.luaArray.remove(this);",
+               "\t\ttry { if (PlayState.instance != null) PlayState.instance.luaArray.remove(this); } catch (e:Dynamic) {}"),
+              ("\t\tLua.close(lua);",
+               "\t\ttry { Lua.close(lua); } catch (e:Dynamic) {}"),
+          ])
+          patch('source/psychlua/CallbackHandler.hx', [
+              ("\tstatic function returnNil(l:State) {\n\t\tConvert.toLua(l, null);\n\t\treturn 1;\n\t}",
+               "\tstatic function returnNil(l:State) {\n\t\ttry { Convert.toLua(l, null); return 1; } catch (e:Dynamic) { return 0; }\n\t}"),
+          ])
+          print('v33 patches ok')
+          PY
           grep -n "mobileLuauScriptsV32\|luau ERRO\|outro mod pulado" source/backend/ClientPrefs.hx source/psychlua/FunkinLua.hx source/states/PlayState.hx | head
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
@@ -1729,4 +1788,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk29 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk30 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
