@@ -17,9 +17,9 @@ jobs:
             game/export/release/android/obj
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-v4-${{ github.run_id }}
+          key: android-v5-${{ github.run_id }}
           restore-keys: |
-            android-v4-
+            android-v5-
       - name: Instalar Java 17
         uses: actions/setup-java@v4
         with:
@@ -1354,77 +1354,102 @@ jobs:
           PY
           grep -n "imagem mod ERRO\|AudioBuffer.fromBytes" source/backend/Paths.hx
           python3 <<'PY'
-          # v30: scripts .lua de mod FUNCIONANDO (pedido do Carlos
-          # 2026-12-17; na v29 os mods carregam, mas o .lua e pulado).
-          # Um bloco so sobre a v29, sem tocar no resto:
-          # 1) .lua ligado por padrao num campo NOVO (mobileLuaScriptsOn):
-          #    o campo antigo ja esta salvo como false no celular, entao
-          #    so trocar o padrao dele nao ligaria nada. A opcao da aba
-          #    Mobile continua existindo como chave pra desligar e voltar
-          #    ao comportamento da v29 se algum script derrubar.
-          # 2) JIT desligado LOGO apos criar o estado Lua, antes de
-          #    openlibs/doLua (na v24 o setmode vinha depois das libs e
-          #    o mod continuou caindo na task dos scripts).
-          # 3) Script lido pelo File.getContent + dostring/loadstring,
-          #    o mesmo caminho Haxe que ja le o chart do mod, em vez de
-          #    dofile/loadfile com caminho relativo mods/... no nativo.
-          # 4) Rastro por etapa e por arquivo (inicio/state/libs/
-          #    psychstuff/ok/ERRO): se ainda cair nativo, a ultima linha
-          #    do mobile-breadcrumb.txt diz a etapa exata, sem chute.
-          # Troca estrutural pra Luau (hxluau, como o port VLKMODS) fica
-          # nomeada pra depois: FunkinLua/LuaUtils/LuaModuleSwap falam
-          # llua em 100+ pontos, nao cabe num bloco verificavel.
+          # v31: troca LuaJIT por Luau (hxluau), como o port VLKMODS.
+          # Evidencia: v24 (JIT off depois de openlibs) e v30 (JIT off
+          # apos newstate + dostring) crasharam igual no mod com .lua:
+          # breadcrumb 'lua inicio: mods/Deltafunk/scripts/Stage Change
+          # Manager.lua' sem 'lua ok', SIGABRT Dynamic (logs 17/12).
+          # LuaJIT nativo nao roda nesse arm64; nao repetir a aposta.
+          # hxluau e binding Luau com API quase identica a llua
+          # (luau.Lua/LuaL/Convert/Lua_helper), entao a troca e:
+          # imports llua->luau, Project.xml declara hxluau, e os
+          # poucos pontos sem equivalente sao adaptados abaixo.
+          # lumod continua instalado (depende de linc_luajit), mas
+          # script de mod nao chama mais LuaJIT.
           def patch(path, pairs):
               s = open(path).read()
               for old, new in pairs:
                   assert s.count(old) == 1, (path, old[:70], s.count(old))
                   s = s.replace(old, new)
               open(path, 'w').write(s)
-              print('v30 ok', path)
+              print('v31 ok', path)
 
-          # Campo novo ligado por padrao + opcao apontando pra ele
-          patch('source/backend/ClientPrefs.hx', [
-              ("public var mobileLuaScripts:Bool = false;",
-               "public var mobileLuaScripts:Bool = false;\n\tpublic var mobileLuaScriptsOn:Bool = true;"),
+          patch('Project.xml', [
+              ('<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>',
+               '<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>\n\t\t<haxelib name="hxluau"/>'),
           ])
-          patch('source/options/MobileSettingsSubState.hx', [
-              ("'Run .lua scripts from mods. OFF by default on mobile:\\nthey crash the game while loading a mod song.\\nThe song still plays without them.',\n\t\t\t'mobileLuaScripts',",
-               "'Run .lua scripts from mods. ON by default.\\nTurn OFF only if a script crashes the game:\\nthe song still plays without them.',\n\t\t\t'mobileLuaScriptsOn',"),
+          patch('source/import.hx', [
+              ('import llua.*;\nimport llua.Lua;', 'import luau.*;\nimport luau.Lua;'),
           ])
-
+          # LuaModuleSwap: tipo do estado e Convert sem a flag do llua
+          s = open('source/online/backend/LuaModuleSwap.hx').read()
+          assert s.count('llua.State') == 2
+          s = s.replace('llua.State', 'luau.State')
+          assert s.count('Convert.enableUnsupportedTraces = true;') == 1
+          s = s.replace('Convert.enableUnsupportedTraces = true;', '// hxluau: Convert sem enableUnsupportedTraces')
+          open('source/online/backend/LuaModuleSwap.hx', 'w').write(s)
+          print('v31 ok LuaModuleSwap')
+          # CallbackHandler: hxluau guarda callbacks por nome, sem stateStorage
+          patch('source/psychlua/CallbackHandler.hx', [
+              ('Lua_helper.stateStorage[l].callbacks.get(fname)',
+               'Lua_helper.callbacks.get(fname)'),
+          ])
           patch('source/psychlua/FunkinLua.hx', [
-              # checagem no campo novo (ligado por padrao)
-              ("if (!ClientPrefs.data.mobileLuaScripts) {",
-               "if (!ClientPrefs.data.mobileLuaScriptsOn) {"),
-              # rastro antes de qualquer chamada nativa + JIT off imediato
-              ("\t\t}\n\t\t#if LUA_ALLOWED\n\t\tlua = LuaL.newstate();",
-               "\t\t}\n"
-               "\t\tmobile.MobileDiag.mark('lua inicio: ' + scriptName);\n"
-               "\t\t#if LUA_ALLOWED\n"
-               "\t\tlua = LuaL.newstate();\n"
-               "\t\tLuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);\n"
-               "\t\tmobile.MobileDiag.mark('lua state ok: ' + scriptName);"),
-              # o setmode tardio da v24 vira rastro de libs abertas
-              ("\t\tmobile.MobileDiag.mark('lua inicio: ' + scriptName);\n"
-               "\t\t// Android arm64: JIT do LuaJIT gera codigo executavel e o\n"
-               "\t\t// sistema mata o app (crash nativo ao carregar script de mod).\n"
-               "\t\t// Interpretador puro roda o mesmo script sem compilar.\n"
-               "\t\tLuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);",
-               "\t\tmobile.MobileDiag.mark('lua libs ok: ' + scriptName);"),
-              # etapa de registro das funcoes Psych
-              ("\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);",
-               "\t\tmobile.MobileDiag.mark('lua psychstuff: ' + scriptName);\n"
-               "\t\tif (!skipPsychStuff)\n\t\t\tinitPsychStuff(game);"),
-              # arquivo lido pelo Haxe (caminho provado do chart), nao
-              # pelo dofile/loadfile nativo com caminho relativo
-              ("result = LuaL.loadfile(lua, scriptName);",
-               "result = LuaL.loadstring(lua, File.getContent(scriptName));"),
-              ("result = LuaL.dofile(lua, scriptName);",
-               "result = LuaL.dostring(lua, File.getContent(scriptName));"),
+              ('Convert.enableUnsupportedTraces = true;',
+               '// hxluau: Convert sem enableUnsupportedTraces'),
+              # v24 ligava o JIT off do LuaJIT; Luau nao tem JIT pra desligar
+              ("mobile.MobileDiag.mark('lua inicio: ' + scriptName);",
+               "mobile.MobileDiag.mark('luau inicio: ' + scriptName);"),
+              ('LuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_OFF);',
+               '// Luau: interpretador, sem JIT'),
+              ('LuaJIT.setmode(lua, 0, LuaJIT.LUAJIT_MODE_FLUSH); // does this do anything?',
+               '// Luau: sem flush de JIT'),
+              ('Lua_helper.stateStorage.clear(lua);',
+               '// hxluau: callbacks por nome, sem stateStorage pra limpar'),
+              # Luau nao tem lua_setfenv (ambiente e via metatable/_G);
+              # o setmetatable acima ja faz o trabalho
+              ('Lua.lua_setfenv(lua, -2);',
+               'Lua.pop(lua, 1); // Luau sem setfenv: descarta a tabela de ambiente'),
+              ("mobile.MobileDiag.mark('lua ok: ' + scriptName);",
+               "mobile.MobileDiag.mark('luau ok: ' + scriptName);"),
           ])
-          print('v30 patches ok')
+          # .lua ligado por padrao: campo novo, porque o antigo ja esta
+          # salvo false no aparelho e o save sobrescreve o padrao
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var mobileLuaScripts:Bool = false;',
+               'public var mobileLuaScripts:Bool = false;\n\tpublic var mobileLuauScripts:Bool = true;'),
+          ])
+          s = open('source/psychlua/FunkinLua.hx').read()
+          assert s.count('ClientPrefs.data.mobileLuaScripts') == 1
+          s = s.replace('ClientPrefs.data.mobileLuaScripts', 'ClientPrefs.data.mobileLuauScripts')
+          open('source/psychlua/FunkinLua.hx', 'w').write(s)
+          patch('source/options/MobileSettingsSubState.hx', [
+              ("'mobileLuaScripts',", "'mobileLuauScripts',"),
+          ])
+          print('v31 patches ok')
           PY
-          grep -n "mobileLuaScriptsOn\|lua state ok\|lua libs ok" source/psychlua/FunkinLua.hx source/backend/ClientPrefs.hx source/options/MobileSettingsSubState.hx
+          grep -rn "luau\|mobileLuauScripts" source/import.hx source/psychlua/FunkinLua.hx Project.xml | head
+          haxelib git hxluau https://github.com/Ajwyunsx/hxluau --quiet
+          python3 <<'PY'
+          # hxluau: as libs Android pre-compiladas vem como ponteiro
+          # Git LFS (133 bytes) no clone, nao servem. Os fontes do
+          # Luau estao no repo (project/luau/include/*.cpp): compila
+          # eles junto e tira a secao que linka a lib pre-compilada.
+          import glob, os
+          p = '.haxelib/hxluau/git/project/Build.xml'
+          s = open(p).read()
+          files = sorted(glob.glob('.haxelib/hxluau/git/project/luau/include/*.cpp'))
+          assert len(files) >= 30, files
+          tags = ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
+          anchor = '<file name="${haxelib:hxluau}/source/hxluau/LuauInit.cpp" />'
+          assert s.count(anchor) >= 1
+          s = s.replace(anchor, anchor + tags, 1)
+          import re
+          s2 = re.sub(r'<section if="android">.*?</section>', '', s, flags=re.S)
+          assert s2 != s
+          open(p, 'w').write(s2)
+          print('hxluau Build.xml ok', len(files), 'fontes Luau')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1468,4 +1493,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk27 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk28 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
