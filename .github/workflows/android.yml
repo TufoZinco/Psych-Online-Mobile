@@ -1835,6 +1835,57 @@ jobs:
           ])
           print('v35 patches ok')
           PY
+          python3 <<'PY'
+          # v36: login persistente. O Auth lia/gravava em
+          # applicationStorageDirectory, que no Android nao e a pasta
+          # estavel do jogo (.PsychOnline, onde os mods vivem) e pode
+          # vir vazio; gravar num lugar e ler de outro deslogava ao
+          # fechar. Agora caminho unico: .PsychOnline/peo_auth.json
+          # (fallback pasta interna com barra garantida), gravado na
+          # hora do login (v20/v25) e lido na abertura, com rastro
+          # login salvo/carregado sem token. Migra arquivo antigo se
+          # existir no caminho velho.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v36 ok', path)
+
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0) return;"),
+          ])
+          patch('source/online/network/Auth.hx', [
+              ("    private static var savePath:String;",
+               "    private static var savePath:String;\n\n"
+               "\tstatic function authPath():String {\n"
+               "\t\tvar ext = '/storage/emulated/0/.PsychOnline';\n"
+               "\t\ttry { if (FileSystem.exists(ext)) return ext + '/peo_auth.json'; } catch (e:Dynamic) {} \n"
+               "\t\tvar dir = lime.system.System.applicationStorageDirectory;\n"
+               "\t\tif (dir == null || dir == '') return 'peo_auth.json';\n"
+               "\t\treturn dir + (StringTools.endsWith(dir, '/') ? '' : '/') + 'peo_auth.json';\n"
+               "\t}"),
+              ("\t\tsavePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "\t\tsavePath = authPath();\n"
+               "\t\ttry { var oldPath = lime.system.System.applicationStorageDirectory + 'peo_auth.json'; "
+               "if (oldPath != savePath && !FileSystem.exists(savePath) && FileSystem.exists(oldPath)) "
+               "File.saveContent(savePath, File.getContent(oldPath)); } catch (e:Dynamic) {}"),
+              ("\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;",
+               "\t\tauthID = saveData.id;\n\t\tauthToken = saveData.token;\n"
+               "\t\tmobile.MobileDiag.mark(authID != null && authToken != null ? 'login carregado' : 'login sem conta');"),
+              ("if (savePath == null) savePath = lime.system.System.applicationStorageDirectory + 'peo_auth.json';",
+               "if (savePath == null) savePath = authPath();"),
+              ("\t\tif (!FileSystem.exists(Path.directory(savePath)))\n\t\t\tFileSystem.createDirectory(Path.directory(savePath));",
+               "\t\tvar dir = Path.directory(savePath);\n"
+               "\t\tif (dir != '' && !FileSystem.exists(dir))\n\t\t\tFileSystem.createDirectory(dir);"),
+              ("\t\tif (saveData.id == null || saveData.token == null) {",
+               "\t\tif (savePath == null) savePath = authPath();\n"
+               "\t\tif (saveData == null || saveData.id == null || saveData.token == null) {"),
+          ])
+          print('v36 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1878,4 +1929,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk32 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk33 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
