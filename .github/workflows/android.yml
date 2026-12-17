@@ -1505,7 +1505,13 @@ jobs:
           p = '.haxelib/hxluau/git/project/Build.xml'
           s = open(p).read()
           files = sorted(glob.glob('.haxelib/hxluau/git/project/luau/include/*.cpp'))
+          # linit.cpp fora: o LuauInit.cpp do hxluau ja inclui ele
+          # (#include "linit.cpp"). Compilar os dois duplicava
+          # luaL_openlibs/luaL_sandbox/luaL_sandboxthread/
+          # luaL_newstate e o link caia com duplicate symbol.
+          files = [f for f in files if not f.endswith('/linit.cpp')]
           assert len(files) >= 30, files
+          assert not any(f.endswith('/linit.cpp') for f in files)
           for h in ('Common/include/Luau/Common.h', 'Common/include/Luau/Bytecode.h',
                     'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
                     'CodeGen/include/Luau/CodeGen.h'):
