@@ -1781,6 +1781,60 @@ jobs:
           print('v33 patches ok')
           PY
           grep -n "mobileLuauScriptsV32\|luau ERRO\|outro mod pulado" source/backend/ClientPrefs.hx source/psychlua/FunkinLua.hx source/states/PlayState.hx | head
+          python3 <<'PY'
+          # v35 otimizacao (pedido Carlos 17/12: quedas de FPS ate
+          # em musica basica, sem tirar coisas importantes).
+          # Evidencia na fonte/Project.xml:
+          # 1) HXCPP_CHECK_POINTER/STACK_LINE/STACK_TRACE/CATCH_SEGV
+          #    ligados sem condicao: custo de debug em todo acesso a
+          #    ponteiro do jogo inteiro. Build release do port que
+          #    funciona nao carrega isso. Breadcrumb de erro fica.
+          # 2) window fps=120, mas o framerate mobile e 60
+          #    (ClientPrefs): stage renderizando o dobro a toa.
+          # 3) GC generacional comentado no Project.xml: pausas de
+          #    coleta menores, opcao padrao do hxcpp.
+          # 4) TouchNav.tick() todo frame montando nome de classe e
+          #    resolveClass (alocacao por frame): fora da gameplay
+          #    confere layout a cada 10 frames; na gameplay, sempre
+          #    (troca de teclas no meio da musica nao pode atrasar).
+          # 5) MobileDiag.mark abria/fechava arquivo a cada etapa do
+          #    loading (35+ preload, cada script): agora so grava
+          #    ERRO/CRASH. Rastro de erro continua, loading sem I/O.
+          # 6) antialiasing padrao desligado no mobile (opcao nas
+          #    configuracoes continua la pra quem quiser ligar).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v35 ok', path)
+
+          patch('Project.xml', [
+              ('\t<haxedef name="HXCPP_CHECK_POINTER"/>\n', ''),
+              ('\t<haxedef name="HXCPP_STACK_LINE"/>\n', ''),
+              ('\t<haxedef name="HXCPP_STACK_TRACE"/>\n', ''),
+              ('\t<haxedef name="HXCPP_CATCH_SEGV"/>\n', ''),
+              ('fps="120"', 'fps="60"'),
+              ('<!-- <haxedef name="HXCPP_GC_GENERATIONAL" /> -->',
+               '<haxedef name="HXCPP_GC_GENERATIONAL" />'),
+          ])
+          patch('source/backend/ClientPrefs.hx', [
+              ('public var antialiasing:Bool = true;',
+               'public var antialiasing:Bool = #if mobile false #else true #end;'),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("\tpublic static function mark(msg:String):Void\n\t{\n",
+               "\tpublic static function mark(msg:String):Void\n\t{\n\t\tif (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0) return;\n"),
+          ])
+          patch('source/mobile/TouchNav.hx', [
+              ('\tvar curLayout:String = "?";',
+               '\tvar curLayout:String = "?";\n\tvar tickCount:Int = 0;'),
+              ("\tfunction tick():Void\n\t{\n\t\tmobile.MobileInput.tick();",
+               "\tfunction tick():Void\n\t{\n\t\tmobile.MobileInput.tick();\n\t\ttickCount++;\n\t\tif (curLayout.indexOf('play') != 0 && tickCount % 10 != 0) return;"),
+          ])
+          print('v35 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -1824,4 +1878,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk31 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk32 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
