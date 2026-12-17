@@ -2048,6 +2048,68 @@ jobs:
           ])
           print('v37 login patches ok')
           PY
+          python3 <<'PY'
+          # v38: relato G34 17/12 noite: FPS e HUD melhoraram; hitbox
+          # ainda horrivel; login salvo, ao entrar no online de novo
+          # tela preta com musica tocando, so reiniciando volta.
+          # ONLINE: excecao em tarefa do Waiter (ex.: ProfileBox/avatar
+          # ao entrar logado) era relancada (_tryQueueCall throw) e
+          # caia no onCrash, que no Android abre alert invisivel e
+          # deixa o estado preto com a musica. Agora tarefa que falha
+          # grava breadcrumb e e descartada, avatar nulo nao derruba,
+          # e OnlineState/SideUI registram a etapa.
+          # HITBOX: toque so era lido por polling no keysCheck (1 frame
+          # de atraso + justPressed consumido por quem le primeiro).
+          # Port que funciona dispara a tecla na hora do toque. Agora
+          # TOUCH_BEGIN/END disparam KeyboardEvent imediato, PlayState
+          # aceita pelo MobileInput.pressed e dedupe de 80ms evita
+          # aperto dobrado com o polling (fallback >9K continua).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v38 ok', path)
+
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0) return;"),
+          ])
+          patch('source/online/backend/Waiter.hx', [
+              ("\t		throw exc;",
+               "\t		mobile.MobileDiag.mark('online ERRO tarefa: ' + exc + '\\n' + haxe.CallStack.toString(haxe.CallStack.exceptionStack(true)));"),
+          ])
+          patch('source/online/network/FunkinNetwork.hx', [
+              ("\tpublic static function getDefaultAvatar():BitmapData {\n\t\treturn Assets.getBitmapData('assets/images/' + 'bf' + FlxG.random.int(1, 2) + '.png');\n\t}",
+               "\tpublic static function getDefaultAvatar():BitmapData {\n\t\ttry { return Assets.getBitmapData('assets/images/' + 'bf' + FlxG.random.int(1, 2) + '.png'); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO avatar: ' + e); return null; }\n\t}"),
+          ])
+          patch('source/online/states/OnlineState.hx', [
+              ("    override function create() {\n        super.create();",
+               "    override function create() {\n        mobile.MobileDiag.mark('online inicio logado=' + online.network.FunkinNetwork.loggedIn);\n        super.create();"),
+              ("\t\tThread.run(() -> {\n\t\t\tFunkinNetwork.ping();",
+               "\t\tThread.run(() -> {\n\t\t\ttry { FunkinNetwork.ping(); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO ping: ' + e); }\n\t\t\tmobile.MobileDiag.mark('online ping logado=' + FunkinNetwork.loggedIn);"),
+          ])
+          patch('source/mobile/TouchNav.hx', [
+              ('\tvar laneCount:Map<String, Int> = new Map();',
+               '\tvar laneCount:Map<String, Int> = new Map();\n\tvar laneCodes:Map<String, Int> = new Map();\n\tvar hitboxMarked:Bool = false;'),
+              ('\t\t\tvar lane = new Sprite();',
+               '\t\t\tlaneCodes.set(id, code);\n\t\t\tvar lane = new Sprite();'),
+              ("\t\t\ttouchLane.set(e.touchPointID, id);\n\t\t\tmobile.MobileInput.set(id, true);\n\t\t\tsetLaneVisual(id, true);",
+               "\t\t\ttouchLane.set(e.touchPointID, id);\n\t\t\tmobile.MobileInput.set(id, true);\n\t\t\tsetLaneVisual(id, true);\n\t\t\tif (!hitboxMarked) { hitboxMarked = true; mobile.MobileDiag.mark('hitbox toque ' + id); }\n\t\t\tvar lc = laneCodes.get(id);\n\t\t\tif (lc != null && lc >= 0) stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_DOWN, true, false, 0, lc));"),
+              ("\t\tvar old = touchLane.get(e.touchPointID);\n\t\tif (old != null)\n\t\t{\n\t\t\tmobile.MobileInput.set(old, false);",
+               "\t\tvar old = touchLane.get(e.touchPointID);\n\t\tif (old != null)\n\t\t{\n\t\t\tvar lc2 = laneCodes.get(old);\n\t\t\tif (lc2 != null && lc2 >= 0) stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_UP, true, false, 0, lc2));\n\t\t\tmobile.MobileInput.set(old, false);"),
+              ('hitbox(); // faixas primeiro, botoes do topo por cima',
+               'hitboxMarked = false;\n\t\t\thitbox(); // faixas primeiro, botoes do topo por cima'),
+          ])
+          patch('source/states/PlayState.hx', [
+              ("if (!controls.controllerMode && !mobile.MobileInput.active && FlxG.keys.checkStatus(eventKey, JUST_PRESSED)) keyPressed(key);",
+               "if (!controls.controllerMode && key > -1 && (FlxG.keys.checkStatus(eventKey, JUST_PRESSED) || mobile.MobileInput.pressed(keysArray[key]))) keyPressed(key);"),
+              ("\tprivate function keyPressed(key:Int)\n\t{\n\t\tif (!checkCanInput())",
+               "\tvar mobileLastPress:Map<Int, Float> = new Map();\n\tprivate function keyPressed(key:Int)\n\t{\n\t\tif (mobile.MobileInput.active) { var nowMs = Date.now().getTime(); var lastMs = mobileLastPress.get(key); if (lastMs != null && nowMs - lastMs < 80) return; mobileLastPress.set(key, nowMs); }\n\t\tif (!checkCanInput())"),
+          ])
+          print('v38 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -2091,4 +2153,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk34 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk35 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
