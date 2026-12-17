@@ -1528,7 +1528,12 @@ jobs:
           incs = ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
                          for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
           tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
-          tags += ''.join('<file name="${haxelib:hxluau}/vendor/luau/%s" />' % f.split('/vendor/luau/')[1] for f in vendor)
+          # Ast/Compiler exigem C++17 (std::optional em Luau/Ast.h);
+          # o hxcpp compila no padrao antigo e caia com 'no template
+          # named optional in namespace std'. cxx_standard por arquivo
+          # e o atributo que o hxcpp le pra gerar -std=c++17 so nesses
+          # 20 fontes vendor, sem mexer no resto do jogo.
+          tags += ''.join('<file name="${haxelib:hxluau}/vendor/luau/%s" cxx_standard="17" />' % f.split('/vendor/luau/')[1] for f in vendor)
           anchor = '<file name="${haxelib:hxluau}/source/hxluau/LuauInit.cpp" />'
           assert s.count(anchor) >= 1
           s = s.replace(anchor, anchor + tags, 1)
@@ -1543,6 +1548,7 @@ jobs:
           import re
           s2 = re.sub(r'<section if="android">.*?</section>', '', s, flags=re.S)
           assert s2 != s
+          assert s2.count('cxx_standard="17"') == len(vendor), s2.count('cxx_standard="17"')
           open(p, 'w').write(s2)
           print('hxluau Build.xml ok', len(files) + len(vendor), 'fontes Luau')
           PY
