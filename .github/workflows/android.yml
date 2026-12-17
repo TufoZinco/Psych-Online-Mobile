@@ -1364,8 +1364,15 @@ jobs:
           # (luau.Lua/LuaL/Convert/Lua_helper), entao a troca e:
           # imports llua->luau, Project.xml declara hxluau, e os
           # poucos pontos sem equivalente sao adaptados abaixo.
-          # lumod continua instalado (depende de linc_luajit), mas
-          # script de mod nao chama mais LuaJIT.
+          # Correcao v31: lumod/linc_luajit FORA do Project.xml.
+          # Manter os dois declarados punha os headers lua_* do
+          # linc_luajit e do hxluau na mesma unidade de compilacao
+          # (PlayState.cpp via ResultsSoloState/LuaScriptClass):
+          # 'lua_iscfunction/lua_type/... different language
+          # linkage', 20 erros em 16m. Todo o codigo lumod da fonte
+          # ja e #if lumod, entao sem a haxelib ele sai inteiro e
+          # so o Luau define lua_*. Perde-se o lumod (scripts de
+          # estados online); script de mod (FunkinLua) fica Luau.
           def patch(path, pairs):
               s = open(path).read()
               for old, new in pairs:
@@ -1375,9 +1382,15 @@ jobs:
               print('v31 ok', path)
 
           patch('Project.xml', [
-              ('<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>',
-               '<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>\n\t\t<haxelib name="hxluau"/>'),
+              ('<haxelib version="2.2.0" name="lumod"/>\n\t\t<haxelib version="git" url="https://github.com/Snirozu/linc_luajit" ref="master" name="linc_luajit"/>',
+               '<haxelib name="hxluau"/>'),
+              # macro de debug apontava pro pacote llua, que saiu
+              ("addGlobalMetadata(&#039;llua&#039;,", "addGlobalMetadata(&#039;luau&#039;,"),
           ])
+          proj = open('Project.xml').read()
+          assert 'linc_luajit' not in proj and 'name="lumod"' not in proj
+          assert proj.count('name="hxluau"') == 1
+          print('v31 ok Project.xml sem lumod/linc_luajit')
           patch('source/import.hx', [
               ('import llua.*;\nimport llua.Lua;', 'import luau.*;\nimport luau.Lua;'),
           ])
@@ -1426,9 +1439,14 @@ jobs:
           patch('source/options/MobileSettingsSubState.hx', [
               ("'mobileLuaScripts',", "'mobileLuauScripts',"),
           ])
-          print('v31 patches ok')
+          import glob
+          for f in glob.glob('source/**/*.hx', recursive=True):
+              t = open(f).read()
+              assert 'llua.' not in t and 'import llua' not in t, f
+          print('v31 patches ok, sem llua na fonte')
           PY
           grep -rn "luau\|mobileLuauScripts" source/import.hx source/psychlua/FunkinLua.hx Project.xml | head
+          ! grep -n "linc_luajit\|name=\"lumod\"" Project.xml
           python3 <<'PY'
           # v31 stage: cenario de mod nao carregava, so o base.
           # Causas na fonte: (1) modFolders so procura no mod atual e
