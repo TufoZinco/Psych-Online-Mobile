@@ -1492,6 +1492,42 @@ jobs:
           grep -n "stage procurado\|stage encontrado\|stageModDir" source/backend/StageData.hx source/backend/Paths.hx source/states/PlayState.hx | head
           haxelib git hxluau https://github.com/Ajwyunsx/hxluau --quiet
           python3 <<'PY'
+          # v34: v33 abre com scripts ligados sem crashar, mas
+          # script/cenario nao carregam (breadcrumb 17/12 16:15:
+          # luau ok em todos, efeito nenhum). Causa na raiz, no
+          # hxluau: add_callback guarda o ID NUMERICO como upvalue
+          # da closure (Lua.pushinteger(L, id)), mas o
+          # callback_handler entrega pro CallbackHandler.call do
+          # Psych o tostring desse upvalue, ou seja "1", "2"...
+          # em vez do nome. O Psych procura callbacks.get("5"),
+          # nao acha, cai no returnNil: makeLuaSprite/addLuaSprite
+          # e toda funcao Psych chamada do script vira nada.
+          # O Convert do proprio hxluau faz certo (pushstring com
+          # o nome); add_callback era o unico inconsistente.
+          # Correcao: upvalue vira o nome, igual Convert. Ai o
+          # CallbackHandler acha a funcao (mapa global ou
+          # script.callbacks dos addLocalCallback) e o onCreate
+          # do stage .lua monta o cenario.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v34 ok', path)
+
+          patch('.haxelib/hxluau/git/source/luau/Lua.hx', [
+              ("        Lua.pushinteger(L, id);\n        Lua.pushcclosure(L, cpp.Callable.fromStaticFunction(callback_handler), fname, 1);",
+               "        Lua.pushstring(L, fname);\n        Lua.pushcclosure(L, cpp.Callable.fromStaticFunction(callback_handler), fname, 1);"),
+          ])
+          # rastro no call(): onCreate achado ou nao, por script
+          patch('source/psychlua/FunkinLua.hx', [
+              ("\t\t\tLua.getglobal(lua, func);\n\t\t\tvar type:Int = Lua.type(lua, -1);",
+               "\t\t\tLua.getglobal(lua, func);\n\t\t\tvar type:Int = Lua.type(lua, -1);\n\t\t\tif (func == 'onCreate' || func == 'onCreatePost') mobile.MobileDiag.mark('luau call ' + func + ' tipo=' + type + ': ' + scriptName);"),
+          ])
+          print('v34 patches ok')
+          PY
+          python3 <<'PY'
           # hxluau: as libs Android pre-compiladas vem como ponteiro
           # Git LFS (133 bytes) no clone, nao servem. Os fontes do
           # Luau estao no repo (project/luau/include/*.cpp): compila
@@ -1788,4 +1824,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk30 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk31 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
