@@ -2459,6 +2459,101 @@ jobs:
           ])
           print('v41 patches ok')
           PY
+          python3 <<'PY'
+          # v42 (Carlos 18/12 11:15, port muito bom e funcional,
+          # tres detalhes):
+          # 1) BOTPLAY offline sem controle de velocidade no mobile:
+          #    o PlayState ja muda playbackRate com UI_LEFT/UI_RIGHT
+          #    (0.01x-8x) e RESET volta pra 1x, mas o layout de
+          #    gameplay so tinha pause/chat/taunt + hitbox. Agora,
+          #    com botplay (ou replay) ligado, aparecem botoes
+          #    -, + e 1x no topo esquerdo; segurar -/+ acelera ou
+          #    desacelera igual a seta do teclado, e o toque nesses
+          #    circulos nao aperta faixa da hitbox.
+          # 2) SHADER ligado + entrar no online = tela preta e sai,
+          #    reentrar fica preto ate reiniciar. Unico shader do
+          #    menu online e o WarpEffect decorativo do OnlineState
+          #    (fbm pesado em tela cheia, so entra com shaders ON,
+          #    casa com o relato). No mobile ele e pulado (so o
+          #    enfeite do menu; shader de mod continua valendo) e
+          #    fica breadcrumb online warp pulado mobile.
+          # 3) Comecar partida no mobile sem Enter: o online espera
+          #    ACCEPT (PRESS ACCEPT TO START) e o layout de gameplay
+          #    nao tem botao A; as faixas comem o toque. Agora tocar
+          #    na tela (faixa) esperando ready manda accept, clique
+          #    do mouse tambem aceita, e na sala tocar na tela ou
+          #    no botao A sem nada selecionado comeca a partida
+          #    (curSelected -1 vira play; tocar num icone continua
+          #    abrindo aquele icone pelo hover).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v42 ok', path)
+
+          patch('source/mobile/TouchNav.hx', [
+              ('key = "play" + maniaKeys();',
+               'key = "play" + maniaKeys() + (botplayOn() ? "b" : "");'),
+              ("\tfunction layoutFor(st:String, sub:String):String",
+               "\tvar playCls:Class<Dynamic> = null;\n\n"
+               "\tfunction playField(name:String):Dynamic\n"
+               "\t{\n"
+               "\t\ttry\n"
+               "\t\t{\n"
+               "\t\t\tif (playCls == null) playCls = Type.resolveClass(\"states.PlayState\");\n"
+               "\t\t\tif (playCls == null) return null;\n"
+               "\t\t\tvar inst:Dynamic = Reflect.field(playCls, \"instance\");\n"
+               "\t\t\tif (inst == null) return null;\n"
+               "\t\t\treturn Reflect.field(inst, name);\n"
+               "\t\t}\n"
+               "\t\tcatch (e:Dynamic) {}\n"
+               "\t\treturn null;\n"
+               "\t}\n\n"
+               "\tfunction botplayOn():Bool\n"
+               "\t{\n"
+               "\t\treturn playField(\"cpuControlled\") == true || playField(\"replayPlayer\") != null;\n"
+               "\t}\n\n"
+               "\tfunction waitingReady():Bool\n"
+               "\t{\n"
+               "\t\treturn playField(\"waitReady\") == true && playField(\"isReady\") != true;\n"
+               "\t}\n\n"
+               "\tfunction layoutFor(st:String, sub:String):String"),
+              ('\t\t\tbtn(974, 61, "taunt", [84], 50); // T',
+               '\t\t\tbtn(974, 61, "taunt", [84], 50); // T\n'
+               '\t\t\tif (key.indexOf("b") > 0)\n'
+               '\t\t\t{\n'
+               '\t\t\t\tbtn(66, 61, "-", [37], 50); // botplay velocidade -\n'
+               '\t\t\t\tbtn(186, 61, "+", [39], 50); // botplay velocidade +\n'
+               '\t\t\t\tbtn(306, 61, "1x", [82], 50); // botplay velocidade reset\n'
+               '\t\t\t}'),
+              ('for (cx in [1214, 1094, 974])',
+               'for (cx in botplayOn() ? [1214, 1094, 974, 66, 186, 306] : [1214, 1094, 974])'),
+              ("\t\t\tif (!hitboxMarked) { hitboxMarked = true; mobile.MobileDiag.mark('hitbox toque ' + id); }",
+               "\t\t\tif (!hitboxMarked) { hitboxMarked = true; mobile.MobileDiag.mark('hitbox toque ' + id); }\n"
+               "\t\t\tif (waitingReady()) { press(13); release(13); mobile.MobileDiag.mark('online ready toque'); }"),
+          ])
+          patch('source/online/states/OnlineState.hx', [
+              ("\t\tif (!ClientPrefs.data.lowQuality && ClientPrefs.data.shaders)\n\t\t\tadd(new WarpEffect(warp));",
+               "#if mobile\n"
+               "\t\tmobile.MobileDiag.mark('online warp pulado mobile shaders=' + ClientPrefs.data.shaders);\n"
+               "#else\n"
+               "\t\tif (!ClientPrefs.data.lowQuality && ClientPrefs.data.shaders)\n"
+               "\t\t\ttry { add(new WarpEffect(warp)); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO warp: ' + e); }\n"
+               "#end"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ('if (!isReady && controls.ACCEPT && !inCutscene && canStart && canInput) {',
+               'if (!isReady && (controls.ACCEPT || FlxG.mouse.justPressed) && !inCutscene && canStart && canInput) {'),
+          ])
+          patch('source/online/states/RoomState.hx', [
+              ("\t\t\tif ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || FlxG.mouse.justPressed) {",
+               "\t\t\tif (curSelected == -1 && ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || FlxG.mouse.justPressed)) curSelected = 2;\n"
+               "\t\t\tif ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || FlxG.mouse.justPressed) {"),
+          ])
+          print('v42 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -2502,4 +2597,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk39 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk40 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
