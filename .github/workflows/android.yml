@@ -2554,6 +2554,55 @@ jobs:
           ])
           print('v42 patches ok')
           PY
+          python3 <<'PY'
+          # v43 (Carlos 18/12 12:53: fixes da v42 funcionando, mas
+          # TODA vez que sai da sala online crasha). Saida passa por
+          # GameClient.leaveRoom: Waiter troca pro OnlineState, toca
+          # cancelMenu + freakyMusic, room.teardown() + leave(true)
+          # e zera room; a troca destroi o RoomState (super.destroy
+          # + clearCallbacks em room.state, que ja pode ser null).
+          # Excecao de tarefa do Waiter ja vira breadcrumb desde a
+          # v38, entao o crash e nativo ou fora da tarefa (destroy
+          # do RoomState / create do OnlineState / teardown do
+          # websocket). Correcoes: breadcrumb por etapa da saida
+          # (online sair ...), cada etapa protegida separada pra
+          # uma falha nao derrubar as outras, teardown pulado no
+          # mobile (leave(true) sozinho fecha; listeners da sala
+          # descartada nao importam), destroy do RoomState com
+          # guarda de room null e breadcrumb antes/depois, e
+          # breadcrumb no fim do create do OnlineState provando
+          # que voltou pro menu. Se ainda crashar, a ultima linha
+          # online sair ... do breadcrumb diz a etapa exata.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v43 ok', path)
+
+          patch('source/online/GameClient.hx', [
+              ("\tpublic static function leaveRoom(?reason:String = null) {\n\t\tWaiter.pingServer = null;",
+               "\tpublic static function leaveRoom(?reason:String = null) {\n\t\tmobile.MobileDiag.mark('online sair inicio motivo=' + reason);\n\t\tWaiter.pingServer = null;"),
+              ("\t\t\tif (reason != null)\n\t\t\t\tAlert.alert(\"Disconnected!\", reason.trim() != \"\" ? reason : null);",
+               "\t\t\ttry { if (reason != null) Alert.alert(\"Disconnected!\", reason.trim() != \"\" ? reason : null); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair alerta: ' + e); }\n\t\t\tmobile.MobileDiag.mark('online sair alerta ok');"),
+              ("\t\t\tif (@:privateAccess FlxG.game._nextState == null) {\n\t\t\t\tFlxG.switchState(() -> new OnlineState());\n\t\t\t}",
+               "\t\t\tmobile.MobileDiag.mark('online sair trocando estado');\n\t\t\ttry { if (@:privateAccess FlxG.game._nextState == null) FlxG.switchState(() -> new OnlineState()); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair troca: ' + e); }\n\t\t\tmobile.MobileDiag.mark('online sair troca ok');"),
+              ("\t\t\tFlxG.sound.play(Paths.sound('cancelMenu'));\n\t\t\tstates.TitleState.playFreakyMusic();",
+               "\t\t\ttry { FlxG.sound.play(Paths.sound('cancelMenu')); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair som: ' + e); }\n\t\t\ttry { states.TitleState.playFreakyMusic(); } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair musica: ' + e); }\n\t\t\tmobile.MobileDiag.mark('online sair som ok');"),
+              ("\t\t\ttry {\n\t\t\t\tif (GameClient.room?.connection != null) {\n\t\t\t\t\tGameClient.room.teardown();\n\t\t\t\t\tGameClient.room.leave(true);\n\t\t\t\t}\n\t\t\t}\n\t\t\tcatch (exc) {}",
+               "\t\t\tmobile.MobileDiag.mark('online sair fechando conexao');\n\t\t\ttry {\n\t\t\t\tif (GameClient.room?.connection != null) {\n#if !mobile\n\t\t\t\t\tGameClient.room.teardown();\n#end\n\t\t\t\t\tGameClient.room.leave(true);\n\t\t\t\t}\n\t\t\t}\n\t\t\tcatch (exc) { mobile.MobileDiag.mark('online ERRO sair conexao: ' + exc); }\n\t\t\tmobile.MobileDiag.mark('online sair conexao ok');"),
+          ])
+          patch('source/online/states/RoomState.hx', [
+              ("\toverride function destroy() {\n\t\tsuper.destroy();\n\t\t\n\t\ttry {\n\t\t\tGameClient.clearCallbacks(GameClient.room.state.gameplaySettings);\n\t\t} catch (exc) {\n\t\t\tLog.error(exc);\n\t\t}\n\t}",
+               "\toverride function destroy() {\n\t\tmobile.MobileDiag.mark('online sair destroy sala inicio');\n\t\ttry { super.destroy(); } catch (exc) { mobile.MobileDiag.mark('online ERRO sair destroy sala: ' + exc); }\n\t\ttry { if (GameClient.room != null && GameClient.room.state != null) GameClient.clearCallbacks(GameClient.room.state.gameplaySettings); } catch (exc) { mobile.MobileDiag.mark('online ERRO sair callbacks: ' + exc); }\n\t\tmobile.MobileDiag.mark('online sair destroy sala ok');\n\t}"),
+          ])
+          patch('source/online/states/OnlineState.hx', [
+              ("\t\tFlxG.mouse.visible = true;\n    }",
+               "\t\tFlxG.mouse.visible = true;\n\t\tmobile.MobileDiag.mark('online menu create ok');\n    }"),
+          ])
+          print('v43 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -2561,6 +2610,76 @@ jobs:
           haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
           cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && cd ../../../..
+          python3 <<'PY'
+          # v44 (Carlos 18/12 20:27: ainda crasha ao sair da sala e
+          # SAU travando muito neste port, no antigo rodava liso).
+          # SAIR DA SALA, fonte primeiro: a v43 protegeu cada etapa
+          # do leaveRoom e pulou o teardown, mas deixou os caminhos
+          # que disparam DEPOIS: (1) room.onLeave/onError/onMessage e
+          # callbacks de state continuavam ligados na sala velha
+          # durante o fechamento do websocket, podendo chamar codigo
+          # do RoomState ja destruido; (2) GameClient.room so era
+          # zerado no fim da tarefa do Waiter, depois da troca de
+          # estado; (3) send() enfileirado antes de sair executava
+          # depois com room null, caia no catch e chamava
+          # reconnect() no meio da saida; (4) leaveRoom podia ser
+          # chamado de novo pelo update do RoomState/onLeave.
+          # Correcao: guarda anti-reentrada, captura a sala velha,
+          # desliga handlers/callbacks e zera client/room ANTES da
+          # troca de estado, teardown+leave(true) na sala capturada
+          # (ordem original do upstream), send() sem sala vira no-op
+          # sem reconnect. Breadcrumbs v43 ficam pra provar a etapa.
+          # DESEMPENHO SAU: nosso APK era build DEBUG (lime sem
+          # -final, porque -final saia sem assinatura e nao
+          # instalava); o VLKMODS e release otimizado (e texturas
+          # ASTC, que nao da pra aplicar em mod externo). Agora
+          # compila -final assinado com keystore gerada no CI
+          # (passo Compilar Android): otimizacao nativa, sem
+          # defines de debug/trace. Mecanica nenhuma removida.
+          # TouchNav: tick na gameplay fazia resolveClass/Reflect/
+          # getClassName todo frame; agora cacheia classes e so
+          # recalcula layout quando estado/subestado muda, mantendo
+          # a leitura de maniaKeys todo frame (multikey SAU).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v44 ok', path)
+
+          patch('source/online/GameClient.hx', [
+              ("\tpublic static var reconnecting:Bool = false;",
+               "\tpublic static var reconnecting:Bool = false;\n\tstatic var leavingRoom:Bool = false;"),
+              ("\t\tGameClient.room = room;\n\t\tGameClient.address = address;",
+               "\t\tleavingRoom = false;\n\t\tGameClient.room = room;\n\t\tGameClient.address = address;"),
+              ("\t\t\tonJoin(err);\n\t\t\tleaveRoom();",
+               "\t\t\tonJoin(err);\n\t\t\tleavingRoom = false;\n\t\t\tleaveRoom();"),
+              ("\tpublic static function leaveRoom(?reason:String = null) {\n\t\tmobile.MobileDiag.mark('online sair inicio motivo=' + reason);\n\t\tWaiter.pingServer = null;\n\t\treconnecting = false;\n\t\t_pendingMessages = [];\n\n\t\tif (!isConnected())\n\t\t\treturn;\n\t\t\n\t\tGameClient.client = null;",
+               "\tpublic static function leaveRoom(?reason:String = null) {\n\t\tif (leavingRoom)\n\t\t\treturn;\n\t\tmobile.MobileDiag.mark('online sair inicio motivo=' + reason);\n\t\tWaiter.pingServer = null;\n\t\treconnecting = false;\n\t\t_pendingMessages = [];\n\n\t\tif (!isConnected() && GameClient.room == null)\n\t\t\treturn;\n\t\tleavingRoom = true;\n\t\tvar oldRoom = GameClient.room;\n\t\tGameClient.client = null;\n\t\ttry { if (oldRoom != null) { Reflect.setField(oldRoom, 'onLeave', new EventHandler<Dynamic->Void>()); Reflect.setField(oldRoom, 'onError', new EventHandler<Dynamic->Void>()); oldRoom.onStateChange = new EventHandler<Dynamic->Void>(); } } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair handlers: ' + e); }\n\t\ttry { if (oldRoom != null && oldRoom.state != null) { for (sid => player in oldRoom.state.players) if (player != null) clearCallbacks(player); clearCallbacks(oldRoom.state); clearCallbacks(oldRoom.state.gameplaySettings); } } catch (e:Dynamic) { mobile.MobileDiag.mark('online ERRO sair callbacks sala: ' + e); }\n\t\tGameClient.room = null;\n\t\tGameClient.address = null;\n\t\tGameClient.rpcClientRoomID = null;\n\t\tmobile.MobileDiag.mark('online sair sala desligada');"),
+              ("\t\t\tmobile.MobileDiag.mark('online sair fechando conexao');\n\t\t\ttry {\n\t\t\t\tif (GameClient.room?.connection != null) {\n#if !mobile\n\t\t\t\t\tGameClient.room.teardown();\n#end\n\t\t\t\t\tGameClient.room.leave(true);\n\t\t\t\t}\n\t\t\t}\n\t\t\tcatch (exc) { mobile.MobileDiag.mark('online ERRO sair conexao: ' + exc); }\n\t\t\tmobile.MobileDiag.mark('online sair conexao ok');\n\n\t\t\tGameClient.room = null;\n\t\t\tGameClient.address = null;\n\t\t\tGameClient.rpcClientRoomID = null;",
+               "\t\t\tmobile.MobileDiag.mark('online sair fechando conexao');\n\t\t\ttry { if (oldRoom?.connection != null) oldRoom.teardown(); } catch (exc) { mobile.MobileDiag.mark('online ERRO sair teardown: ' + exc); }\n\t\t\tmobile.MobileDiag.mark('online sair teardown ok');\n\t\t\ttry { if (oldRoom?.connection != null) oldRoom.leave(true); } catch (exc) { mobile.MobileDiag.mark('online ERRO sair conexao: ' + exc); }\n\t\t\tmobile.MobileDiag.mark('online sair conexao ok');"),
+              ("\t\t\t\ttry {\n\t\t\t\t\troom.send(type, message);\n\t\t\t\t}\n\t\t\t\tcatch (exc) {\n\t\t\t\t\t_pendingMessages.push([type, message]);",
+               "\t\t\t\tif (room == null || leavingRoom)\n\t\t\t\t\treturn;\n\t\t\t\ttry {\n\t\t\t\t\troom.send(type, message);\n\t\t\t\t}\n\t\t\t\tcatch (exc) {\n\t\t\t\t\tif (room == null || leavingRoom)\n\t\t\t\t\t\treturn;\n\t\t\t\t\t_pendingMessages.push([type, message]);"),
+          ])
+          patch('source/mobile/TouchNav.hx', [
+              ("\tvar curLayout:String = \"?\";",
+               "\tvar curLayout:String = \"?\";\n\tvar lastState:Dynamic = null;\n\tvar lastSub:Dynamic = null;\n\tvar chatCls:Dynamic = null;\n\tvar noteCls:Dynamic = null;"),
+              ("\t\tvar key = \"default\";\n\t\ttry\n\t\t{\n\t\t\tif (chatFocused())",
+               "\t\tif (curLayout.indexOf('play') == 0 && FlxG.state == lastState && FlxG.state != null && FlxG.state.subState == lastSub)\n\t\t{\n\t\t\tvar mk = 'play' + maniaKeys() + (botplayOn() ? 'b' : '');\n\t\t\tif (mk != curLayout) { curLayout = mk; build(mk); }\n\t\t\treturn;\n\t\t}\n\t\tvar key = \"default\";\n\t\ttry\n\t\t{\n\t\t\tif (chatFocused())"),
+              ("\t\tif (key != curLayout)\n\t\t{\n\t\t\tcurLayout = key;\n\t\t\tbuild(key);\n\t\t}",
+               "\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tcurLayout = key;\n\t\t\tbuild(key);\n\t\t}"),
+              ("\t\t\tvar cls = Type.resolveClass(\"online.objects.ChatBox\");",
+               "\t\t\tif (chatCls == null) chatCls = Type.resolveClass(\"online.objects.ChatBox\");\n\t\t\tvar cls = chatCls;"),
+              ("\t\t\tvar cls = Type.resolveClass(\"objects.Note\");",
+               "\t\t\tif (noteCls == null) noteCls = Type.resolveClass(\"objects.Note\");\n\t\t\tvar cls = noteCls;"),
+          ])
+          patch('Project.xml', [
+              ("</project>",
+               "<certificate path=\"mobile-release.keystore\" password=\"psychonline\" alias=\"psychonline\" alias-password=\"psychonline\" if=\"android\" /></project>"),
+          ])
+          print('v44 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -2583,12 +2702,19 @@ jobs:
       - name: Compilar Android
         run: |
           cd game
+          rm -rf export/release/android/bin
+          if [ ! -f mobile-release.keystore ]; then
+            keytool -genkeypair -keystore mobile-release.keystore -storepass psychonline -keypass psychonline -alias psychonline -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Psych Online Mobile, O=Unofficial Port, C=BR"
+          fi
           for i in 1 2 3; do
-            haxelib run lime build android && break
+            haxelib run lime build android -final && break
             echo "Falhou, esperando 2 minutos e tentando de novo..."
             sleep 120
           done
-          find export -name '*.apk' | grep apk
+          APK=$(find export -name '*.apk' | head -1)
+          test -n "$APK"
+          ls -la "$APK"
+          "$ANDROID_HOME"/build-tools/*/apksigner verify "$APK" && echo "APK release assinado ok: $APK"
       - uses: actions/upload-artifact@v4
         with:
           name: PsychOnlineMobile
@@ -2597,4 +2723,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk40 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk42 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
