@@ -2385,8 +2385,11 @@ jobs:
                "\t\tbm.y = rect[1] + cy / 720 * rect[3] - size * u / 2;\n"
                "\t\tbm.alpha = 0.85;\n"
                "\t\tbm.smoothing = true;\n"
-               "\t\tbm.mouseEnabled = false;\n"
-               "\t\taddChild(bm);\n"
+               "\t\tvar holder = new Sprite();\n"
+               "\t\tholder.mouseEnabled = false;\n"
+               "\t\tholder.mouseChildren = false;\n"
+               "\t\tholder.addChild(bm);\n"
+               "\t\taddChild(holder);\n"
                "\t}\n\n"
                "\t// cx/cy = centro no layout 1280x720, dentro do gameRect"),
               # botao com skin do port; bare = so area de toque (dpad)
