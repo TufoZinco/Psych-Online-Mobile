@@ -2235,6 +2235,227 @@ jobs:
               ])
           print('v40 patches ok')
           PY
+          python3 <<'PY'
+          # v41 HUD/hitbox com a skin do port (Carlos 17/12 22:37:
+          # mandou Imagens.zip com Button/DPad/Hitbox/JoyStick do
+          # port pra copiar; resto do jogo muito bom, so o HUD
+          # estranho). Ate aqui os botoes eram circulo desenhado +
+          # texto; agora usam as imagens reais do port embutidas
+          # no APK (button_circle + icones A/B/menu/sprint + dpad),
+          # posicoes por tela e mapeamento pro gameRect 16:9 da v37
+          # intactos. Hitbox: faixa de altura cheia colada nas
+          # bordas como o layout Default (320x720), sem recuo.
+          # style-a/c-large (atlas duplicado, 150KB) e joystick
+          # nao entram: dpad e botoes cobrem as telas atuais.
+          import base64, os
+          os.makedirs('assets/preload/mobile', exist_ok=True)
+          HUD_IMGS = {
+              'button_circle': [
+                  'iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAITUExURQAAAC8v',
+                  'OywsODExPDMzMxERIiEhKSIiIiIiMzMzQCEhJh0dIjAwPikpMScnMBkZITAwPTAwQDAwPiAgJigoMy8vOjExOjMzRCAgJR4eJSEh',
+                  'KzAwPB0dIzIyQCQkLSgoNSoqNDExQB4eIhwcIBsbITExQR4eIjAwPjAwPzIyQCEhKSwsNiIiKC4uOi0tOjAwPx0dIykpMyMjKyIi',
+                  'Kh8fJC4uOysrNi4uOh4eJCsrNyAgKCIiJy0tOTExPS0tOC0tOiQkKiAgJysrPDAwQScnMB8fIzAwPi4uOyIiKh4eIyQkLSAgJjEx',
+                  'Py0tNyAgJiMjKB4eIykpNSAgJCIiKh4eIzAwPC0tOSAgJywsNyIiKjAwPiQkLDExQiAgJy0tOSUlLR8fJCAgJR8fJSAgJCsrODIy',
+                  'PiIiKzExPyEhKSAgJyMjLCUlLCQkKysrNR0dICkpMyUlLyYmLikpNCoqNCYmMCUlLTIyQCYmLiYmMDExQDMzQDAwQDIyQDExQR4e',
+                  'Ih4eIyIiKR8fJTExPzExPjAwPS4uOiwsNyAgJjIyQCMjKiUlLSoqNCkpMy8vPC0tOR4eIx8fJDIyPyEhJysrNicnMC8vOygoMR4e',
+                  'JCQkLCEhKCYmLy4uOzAwPisrNS0tOCQkKygoMiYmLiUlLiMjKywsOCAgJScnMSoqNTAwPCAgJyIiKCkpMikpNCQkLS8vPS0tOisr',
+                  'N3PMmUsAAACAdFJOUwDPfy8PDx8PD78vn38fvx/vb2/vv58fD89vL8+/rz8/f89vPy8v31/vj89/f+9Pr5+vX5+vX1/fj9/fj68/',
+                  '359/zy9P3+/P7+/vj8/f719fn2/vf9/vP9+/z++/H0/v37+f3z/fj+/v76/vb8+/T2/vf7/vn79/X3/vb1+fP39fXezxPgAABotJ',
+                  'REFUeNrtm+dD2zgchl2WudKWQieUDd1777333nvvvbea2Aav3JUEX1s7pAk92rum0D/xXErxz4oT4iHdl3s+IQ89L5KteMgM44WJ',
+                  'L589mvobYOqjZy8nMlSY+PxFY1sWGl88J5tiXEXt07ZBeFpbMY6M/URFY1ueNFacCPx/X1/b5ora9UG2Q1Hljreu2VFZFJT+4uW3',
+                  'nrh8MZAIw0I+GOZbP3lKyBdTJvvSF84O+WZ2oXd/ZTgQKj3qx24KB8SmsV78K4/lqNJs2jaOH4BrMxfk2PzYSg8Hv5GNkMHLWhJh',
+                  'JDWZN1dlw+3pUDSBc8QIdSgSyoqkdIQM5z0nFPn3GyFeEdEgiArvnMFNgsKRDhWEjXgC5UUiboQdKhhZ6MdvGApygWIY3hOMPfgF',
+                  'hwvJyCVyiMuo5mBep2PpEBUnJIjINaIQyqhoSKkXP6dLyBOSzrlPkOkPySLyiCiHXCcY04FhSMgHkoHXN8ad/wufQL5I8F/cJFiI',
+                  '+wXkGwFPsDC7f91m3YahoQDQDHutm9dlPQAXk/BnJlic7UBczdtQZRQQsmqvebWzfxbmF1BgCFiCWY4dMJOYPyPBTKdOWGHbRI+g',
+                  'QInotupXZPoPRWzoYrABRN1e/6GMAKts6zkJBYzE2QSrcH+BbbWqocDRVJuiADsCT9naX0AEEGy9cMp+HBZ0QniRRACRt0lsTVC6',
+                  'E67ikogISQ5adsImKPgE6I0jQsR7oQc2wQW4okckFUDsgZ4Lln+RAOA1RAyNh6ZFAwGOwMUqIogKTUd++YfTagC8CYb3B5hOrQGw',
+                  'JpjeH2AptQbAmmBpfw9EAapINoCoQtvPPtgLlggCIowgAN3evgA3wRI9RjpATAe6m30BYJtwiDgc9P3w18ctyPfAjz4AwnozQAMo',
+                  '8zHyAWI8EDaYAe59tuBE8gFEDgjvmQHug3IHokAHEN43LwVkCyFOI0BcAMpSph6USA+DvwZDoKxnboOSKtEIIKlAeZtpACUOUYED',
+                  'ygZmrmJBKwBQzmVGgxJPJwAPlKNhgCitAFEYAKSJynQCyCCAAgNEaAWIwABfLegFAFLmowW9AED63wfQLDppBegE0v8DMN0Wn2kF',
+                  '+AykzAbr77RAJ4CQtpwbmBGxAdK0huK05RwBA3TTCtANAzywCrEwnQBhoHzAPAGlHjoBeoDyCfP4gwVP55KMB8rHTB0oRelclEaB',
+                  'so5hQUmhc1muACXLMHdgH1A5CYDwjnln9DBpodK4NVOB8KEZ4C4oCzRuTgUgvGsGqEtZdFM4COLdQFj34wEBKKcoHAQ89PU9ITku',
+                  'WQjERwJTYXG8L8B1sCRGvA/iMaC73hegGiyRVNIBVGir/vmg8DRYlCb9oDINZKf7n5RuA8tShB+SdKSAbFt/gOp3gCjRoSAWha7q',
+                  'X4/Lb4CF3yIkA0S+AdWNgfcF82xNkCTnT9oaYN5AAPYabAKCgxEPG+Aaa72zWZMAfCV2dS5/hZ414KVVCVyRiCTI+M2KISXwxeH8',
+                  'LgCpTuC/Qct825tT9hJcl1ZI+JU0dFxi7S+P94uQCIHfJCliU+zH3p6zW+Dars7AL43Ezi5o2MLi7+932/IFf2HAp2yC3ZlTKI7a',
+                  'Ngj6dzkes1V/1GEOSQl2zgZ6ICrY2FLiNI1mBnYTHeAPs4bd+M9wnkg0jVQC3D8ty0yqkitYuwX0wELAevNKSbbJZCcHSe7Rj7fk',
+                  'yezT6Zb/Y0cTfI8HoqBhlS7PNaHw6ns7H3p9jolS7wesyqs5Z1Sya7HN3/X4uj5J9rzDKlzL5p7TyS7DdkDf494ntca/I6y6Zexg',
+                  '02qHjmrHiHntBqk3htc1aujgE4szEyQ+eWkEMf4p4cVvJjiM79ee1F0PzIqezKjm8ND8Jpez2//OQAm7Ghe1sJJZx3Y23+n17PjW',
+                  'DJDCaXl2hKhxCsqsYXzefucEre2Kns/duyToSnurP7+Z4GyrEylBN3/Yc/zvsbgupBx3PevKb7LLsZrW9pSg8nLSIYSYlHlVSLU7',
+                  '77fL/Wc25/f9lQXz/+TDfCd4Ayx3mgvMtsm2x77zXj40Kj/zJgfvu8Cbp49d73Nte6bc47dWVW8Cocr7x2YtC/zrF7T4+t6u6pw/',
+                  '/bkqxifFS/7wwZLiAD65LN6z0Zt9454g9H3nw5ytf7pm65xyJjiKmw640x9oKmYCprns97wpaybz8fWtskmDyyeV3SL5+XnL61wh',
+                  'JpW9bmHIU9zc9Kqmxq6uqXnV1Oyl2/8FfYc0YWjIAdcAAAAASUVORK5CYII=',
+              ],
+              'icon_button_a': [
+                  'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAAzUExURQAAAP//',
+                  '/////////////////////////////////////////////////////////////7eV4oIAAAAQdFJOUwC/T98PL89f758fj68/b3+I',
+                  'NQC9AAAA90lEQVRIx8XV6w6DIAwFYECh4GXr+z/tTLZspe1oSZbs/DQc5dOqIfwhOeIrMbkK7/VXw3UBJMmOQqOFZq9fKy3U1SwA',
+                  'dgGzUPpCmSJ72I0X2gzZwQYUgRmyyc6oJM+QDbYkG2xCjtHDJmQAB5uQawiLzW4d9G6yKfk652ay+a6bxS5swWmw6VN+bsFgN4GE',
+                  'IZuST3FIYQMOA57BHg55RiPZM9iDIdcHezDkgGZghizYGR3JM2TGtsmMDegKqGT4PjFFI1c+AlVhU/LOC7tkd+SNFzbJpts85Ity',
+                  'CCD5xqHyJ0+CTXa0aC/7wm9J+hy5aYU080/9QR6ySkASGKYcrwAAAABJRU5ErkJggg==',
+              ],
+              'icon_button_b': [
+                  'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwBAMAAAClLOS0AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAAwUExURQAAAP//',
+                  '/////////////////////////////////////////////////////////ztNBDAAAAAPdFJOUwDvXz/Pb3+/D98vn0+vH2ho4+YA',
+                  'AACmSURBVDjLY2AgB9j+h4PyMgMkCf//SOBjAkLiPwr4aIBD4v8nXBIfF+CQ+C+FS+ILLon/AbgkJuCS+INL4jeyxAcw0wjFdiQJ',
+                  'hngwB4sEPy6JflwS+jgkmMDs70Q5F1vAY0hI4JJIwCHxs4Hk+FCgaXyYYgYJofh4T3JE2eOQYJbHSAyUxYcA1eLjF674UMAhIYMr',
+                  'O8PzJsN8rE4CgkDkhBDBQC4AAMV1mU8BlDZMAAAAAElFTkSuQmCC',
+              ],
+              'icon_menu': [
+                  'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwBAMAAAClLOS0AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAAYUExURQAAAP//',
+                  '/////////////////////////yN+nV8AAAAHdFJOUwC/f9/vX49Z192eAAAAOUlEQVQ4y2NgIBmwCpZjAYIBDOrlWEERgzt2iRKG',
+                  'chxgYCXMsYsX4/YgG3aJBAZ6gNH4GI2PERMfAIPEiIanagnDAAAAAElFTkSuQmCC',
+              ],
+              'icon_sprint': [
+                  'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwBAMAAAClLOS0AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAAkUExURQAAAP//',
+                  '/////////////////////////////////////////7QJjekAAAALdFJOUwAP30+PP5/vrx8vuYdEjQAAAOhJREFUOMvtkq8OwjAQ',
+                  'h68BBMFMkAW/TM2QGezQGLJkamoaiUShMbwHhjQwCPdytLv+XfsEhE/det19XfcDsMyvEIXtHkm0USPmsfUlCrbh+qyQDb4PBTgQ',
+                  'aGpU5BEB4WkmhW3wtSO4oMPbajbocdTrKxxxVoLTuPFahwJHYwW8cDVTu69LbV3BzdQZQGkePrDQZS/msoN+uptR9MHmCipgquzo',
+                  '7ErDxeutFhCkeYI6Vm/uhzSVrAotoJRIDR/2tUqgU5LSJDkr81NSDpMETeKnhDX/lPxYSuxN+ynRBCkBq/FS4vwemZIvmnuf5m6t',
+                  'lk4AAAAASUVORK5CYII=',
+              ],
+              'dpad': [
+                  'iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAMAAABrrFhUAAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAAE7UExURQAAACQk',
+                  'KhwcICwsNjMzQB4eIh0dICwsNywsNjIyQCsrNiQkKzExQSQkLTExQB4eIiMjLCMjKx4eIh0dJC0tNR0dIjIyQDExQDIyQB0dIh4e',
+                  'IzExQiMjLDAwQB0dIysrNSQkLCwsNjMzQCsrNikpMTExQSQkLCQkLSsrNSMjKx4eIywsNzIyQCQkLBUVGSUlLSsrNjIyPx4eJCkp',
+                  'MzAwPSIiKS4uOiYmLyAgJi0tOR8fJScnMCMjKjMzQTExPioqNC8vPCEhKCgoMS8vOyEhJyoqNSMjKzExPygoMh8fJC0tOD8/TSYm',
+                  'LisrNSUlLiwsOCQkKycnMS4uOyAgJyIiKDAwPjAwPCkpMiAgJScnLy4uOSIiKikpNDo6RxYWGi4uODw8SjY2Qjg4RSQkKjAwOiws',
+                  'NRgYHBkZHhoaIFn+dMUAAAAqdFJOUwBPP6+/z0+/f38vzy8/v3+vX++/P4+P76+fXx/vX6+/f++vXx8/v4+Pn9/byl4AAAWqSURB',
+                  'VHja7d1pe+JUGMbx0+m+zb7v+5KETBSFqugkqDNC3W20Lp2ps6jf/xNYpqW9AZsE5jn1JM/9f9c35+L5kUCguQ7G2Ghl8fbMzKeC',
+                  'zczcXlwxZeme6OygcK8c8y8G1lpUPn8pBK4FVrvm+vxXLtgFuHDFcYCLgeUuuj3/SmA9t98Nz9sHOO80wHH7AMedBnjvCCJAWQCe',
+                  'h3L9U0aA0JMrLAvAM0gUANYlAAEIQABn+wwSBYB1CUAAAhCAAARwtBQSBYB1nQb4ABIFgHUJQAACEIAABCAAAZzsZ0gUANYlgMvF',
+                  'UBGAtUZcKwQA61YJoJMGQVczQNT7f3dTL0Dt7T/80zWtAJ1495aHrlaAev+mj2Z1AD6H8gBa+3e95J8EIaxbFYD+CdCroRGgjnc+',
+                  'tfUBtAbv/UrUAcSDAA1tAO3h2//a1QD4EcoCSEZvgMw8CUJYtxIA0ShAVxXAf90DWwmABhSO8xIQpJmXgyGsWwmAsb8QIQABCEAA',
+                  'AhDAfYDfIFEAWNdpgI8gUQBYlwAEIAABCEAAArhZFxIFgHUJQAACuNt3kCgArEsAAhDAQksL0/PzvmiiAKKPbH5+emFpYPyzwrM7',
+                  'DrCrcPZg/gXf1wfg+wt253cfoC9wx9cK4N/pzX/3ll6AW3d3AKZ9vQD+9M77n68ZwF8yD3UDPDQ3IluJAth6kDdMpBsgIgD+Ibn/',
+                  '206SAKL9fRiA5EN2uZAABCDAPsA3kBoAmJkABNAO8CWkBgBmJgABCKAc4AmkBgBmJgABCEAAAqgG+ANSAwAzmzqkBgBmJgABCEAA',
+                  'AowHkETdmotj1bpRchQA7bztLv6vimzI9O4ASSNwGSBoJOMC/AKFxZ5+lwEKHQQhzDwWQCsORAE23/y505tNUYAgbo0F8BWUDdCp',
+                  'F9vypnAb2+tv294QBQiCeicHAGYuDtCKA1mAzZfre73clAXIOwgmAejUC296VLQX6/u9EAbIOQgmAEjiQBxg6wBgSxwgiBNRgEYg',
+                  'D7AOyQNkbdA3ANCGDgdIyweQZgDAzAUBamnZToG0JgrgdaJyvQhGmS+CEwAMHQQib4Pb/fm3pd8G0+xPa5MBDBwEIlcur/ZOgq1X',
+                  'whdCUd6F0GQAeBAIXQq/7s3/WvhSOM39sD4A8AOUvxt45P6HobynvwcAM48HsH8QOAuQFvmu5l0Adg+C2EWAuNjTPwzwCVTsK7Gd',
+                  'g6DpIkCz2NPfA4CZJwAofwQgAAEIQAAC7AH8CqkBgJlNE1IDADMTgAAEIAABCKAZ4GtIDQDMTAACaAf4FlIDADMTgADaAR5DagBg',
+                  'ZgIQgAAHye4l9lzwIf8l+8gOA5AttPScyWbu6wa4bx7oBnhgVnUDrBqzXLOUKIClx7hsjFnVDLDa21r6pl6Am7ubiz/SCvCov738',
+                  'KZ0Apw5+YGBqWR/A8tTAb0xMnbyqCeDqySk7P1VyFABO/8rM95AoAKxLAAIQwN2eQqIAsC4BCEAAAjhbCxIFgHUJQAACEIAABHC0',
+                  '3yFRAFjXaYAPIVEAWJcABCAAAQhQdoDH3aF9n4KopQpgeGuu7K2vKgjQGAVoVAJgA8oCqI0CZO7/EcK6lQDwopHXAK8SAAmUCdAZ',
+                  'ehVIs/e/CWHdagB4zTFOgEoCeN3iJ0A1AdbSwidANQHwJMjfCrmKAAcnQd2rDMAXUC5A/ySIC2yAB+tWB6C/VXvL0wqwe0Vc9/QC',
+                  'JMVOgOoC9PYmbHmaAQp/IVIWgJ8gUQBYlwAEcLg1SBQA1iUAAQhAAAIQgAButgmJAsC6TgN8DIkCwLoEIAABCEAAAhDAzTqQKACs',
+                  'SwACEMDd3odEAWDd8gBIVkYAWzkNcMb+/GecBjjnWe+c0wDH7AMccxrAzNqef9bt+e0fAo4fAMacsDv/CeN8l2zOf8mUoMv25r9s',
+                  'StGcpVfC2TlTluaun5ae/vR1O+P/C+x0YgKTXA/dAAAAAElFTkSuQmCC',
+              ],
+          }
+          for name, chunks in HUD_IMGS.items():
+              data = base64.b64decode(''.join(chunks))
+              open('assets/preload/mobile/' + name + '.png', 'wb').write(data)
+              print('v41 hud img', name, len(data))
+
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v41 ok', path)
+
+          patch('source/mobile/TouchNav.hx', [
+              ('import openfl.display.Sprite;',
+               'import openfl.display.Bitmap;\nimport openfl.display.BitmapData;\nimport openfl.display.Sprite;'),
+              ('\tvar touchLane:Map<Int, String> = new Map();',
+               '\tvar touchLane:Map<Int, String> = new Map();\n\tvar hudCache:Map<String, BitmapData> = new Map();'),
+              # loader das imagens embutidas + imagem solta (dpad)
+              ("\t// cx/cy = centro no layout 1280x720; lado direito ancora na borda",
+               "\tfunction hudBitmap(name:String):BitmapData\n"
+               "\t{\n"
+               "\t\tif (hudCache.exists(name))\n"
+               "\t\t\treturn hudCache.get(name);\n"
+               "\t\tvar bd:BitmapData = null;\n"
+               "\t\ttry { bd = openfl.utils.Assets.getBitmapData('assets/mobile/' + name + '.png'); } catch (e:Dynamic) {}\n"
+               "\t\thudCache.set(name, bd);\n"
+               "\t\treturn bd;\n"
+               "\t}\n\n"
+               "\tfunction hudImage(name:String, cx:Float, cy:Float, size:Float):Void\n"
+               "\t{\n"
+               "\t\tvar bd = hudBitmap(name);\n"
+               "\t\tif (bd == null)\n"
+               "\t\t\treturn;\n"
+               "\t\tvar rect = gameRect();\n"
+               "\t\tvar u:Float = rect[3] / 720;\n"
+               "\t\tvar bm = new Bitmap(bd);\n"
+               "\t\tbm.width = size * u;\n"
+               "\t\tbm.height = size * u;\n"
+               "\t\tbm.x = rect[0] + cx / 1280 * rect[2] - size * u / 2;\n"
+               "\t\tbm.y = rect[1] + cy / 720 * rect[3] - size * u / 2;\n"
+               "\t\tbm.alpha = 0.85;\n"
+               "\t\tbm.smoothing = true;\n"
+               "\t\tbm.mouseEnabled = false;\n"
+               "\t\taddChild(bm);\n"
+               "\t}\n\n"
+               "\t// cx/cy = centro no layout 1280x720, dentro do gameRect"),
+              # botao com skin do port; bare = so area de toque (dpad)
+              ('function btn(cx:Float, cy:Float, label:String, codes:Array<Int>, ?r:Float):Void',
+               'function btn(cx:Float, cy:Float, label:String, codes:Array<Int>, ?r:Float, ?bare:Bool):Void'),
+              ("\t\tvar b = new Sprite();\n"
+               "\t\tb.graphics.lineStyle(3, 0xFFFFFF, 0.7);\n"
+               "\t\tb.graphics.beginFill(0x000000, 0.45);\n"
+               "\t\tb.graphics.drawCircle(0, 0, r * u);\n"
+               "\t\tb.graphics.endFill();",
+               "\t\tvar b = new Sprite();\n"
+               "\t\tvar skin = bare ? null : hudBitmap('button_circle');\n"
+               "\t\tif (skin != null)\n"
+               "\t\t{\n"
+               "\t\t\t\tvar bm = new Bitmap(skin);\n"
+               "\t\t\t\tbm.width = r * 2 * u;\n"
+               "\t\t\t\tbm.height = r * 2 * u;\n"
+               "\t\t\t\tbm.x = -r * u;\n"
+               "\t\t\t\tbm.y = -r * u;\n"
+               "\t\t\t\tbm.alpha = 0.8;\n"
+               "\t\t\t\tbm.smoothing = true;\n"
+               "\t\t\t\tb.addChild(bm);\n"
+               "\t\t}\n"
+               "\t\telse if (!bare)\n"
+               "\t\t{\n"
+               "\t\t\t\tb.graphics.lineStyle(3, 0xFFFFFF, 0.7);\n"
+               "\t\t\t\tb.graphics.beginFill(0x000000, 0.45);\n"
+               "\t\t\t\tb.graphics.drawCircle(0, 0, r * u);\n"
+               "\t\t\t\tb.graphics.endFill();\n"
+               "\t\t}\n"
+               "\t\telse\n"
+               "\t\t{\n"
+               "\t\t\t\tb.graphics.beginFill(0x000000, 0.01);\n"
+               "\t\t\t\tb.graphics.drawCircle(0, 0, r * u);\n"
+               "\t\t\t\tb.graphics.endFill();\n"
+               "\t\t}"),
+              # icone do port no lugar do texto A/B/pause
+              ("\t\tvar t = new TextField();",
+               "\t\tvar iconName = label == 'A' ? 'icon_button_a' : label == 'B' ? 'icon_button_b' : label == 'II' ? 'icon_menu' : null;\n"
+               "\t\tvar icon = iconName == null || bare ? null : hudBitmap(iconName);\n"
+               "\t\tif (icon != null)\n"
+               "\t\t{\n"
+               "\t\t\t\tvar im = new Bitmap(icon);\n"
+               "\t\t\t\tim.width = r * 1.05 * u;\n"
+               "\t\t\t\tim.height = r * 1.05 * u;\n"
+               "\t\t\t\tim.x = -r * 0.525 * u;\n"
+               "\t\t\t\tim.y = -r * 0.525 * u;\n"
+               "\t\t\t\tim.alpha = 0.9;\n"
+               "\t\t\t\tim.smoothing = true;\n"
+               "\t\t\t\tb.addChild(im);\n"
+               "\t\t}\n"
+               "\t\tvar t = new TextField();"),
+              ('\t\tt.text = label;', "\t\tt.text = icon != null || bare ? '' : label;"),
+              # feedback visual ao apertar/soltar
+              ("\t\tvar down = function(e:Event)\n\t\t{\n\t\t\te.stopPropagation();\n\t\t\tif (Std.isOfType(e, TouchEvent)) touchCodes.set(cast(e, TouchEvent).touchPointID, codes);",
+               "\t\tvar down = function(e:Event)\n\t\t{\n\t\t\te.stopPropagation();\n\t\t\tb.alpha = 0.55;\n\t\t\tif (Std.isOfType(e, TouchEvent)) touchCodes.set(cast(e, TouchEvent).touchPointID, codes);"),
+              ("\t\tvar up = function(e:Event)\n\t\t{\n\t\t\te.stopPropagation();",
+               "\t\tvar up = function(e:Event)\n\t\t{\n\t\t\te.stopPropagation();\n\t\t\tb.alpha = 1;"),
+              # dpad com a imagem em cruz do port por baixo
+              ("\tfunction dpad(cx:Float, cy:Float):Void\n\t{\n\t\tbtn(cx, cy - 83, \"^\", [38], 50);\n\t\tbtn(cx, cy + 83, \"v\", [40], 50);\n\t\tbtn(cx - 83, cy, \"<\", [37], 50);\n\t\tbtn(cx + 83, cy, \">\", [39], 50);\n\t}",
+               "\tfunction dpad(cx:Float, cy:Float):Void\n\t{\n\t\thudImage('dpad', cx, cy, 266);\n\t\tbtn(cx, cy - 83, \"^\", [38], 50, true);\n\t\tbtn(cx, cy + 83, \"v\", [40], 50, true);\n\t\tbtn(cx - 83, cy, \"<\", [37], 50, true);\n\t\tbtn(cx + 83, cy, \">\", [39], 50, true);\n\t}"),
+              # hitbox colada nas bordas, faixa cheia do layout Default
+              ('overlay.graphics.drawRect(6, 6, laneW - 12, h - 12);',
+               'overlay.graphics.drawRect(0, 0, laneW, h);'),
+              ('overlay.graphics.drawRect(6, h - 16, laneW - 12, 10);',
+               'overlay.graphics.drawRect(0, h - 16, laneW, 10);'),
+          ])
+          print('v41 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -2278,4 +2499,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk38 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk39 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
