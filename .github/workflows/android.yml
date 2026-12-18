@@ -2609,8 +2609,10 @@ jobs:
           haxelib install hxvlc 2.3.0 --quiet
           haxelib git hscript-improved https://github.com/FNF-CNE-Devs/hscript-improved 943d3055235ac5b7c6bd65e14231aab9ee2442d1 --quiet
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
-          cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && cd ../../../..
+          cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && cd ../../../../..
           python3 <<'PY'
+          # v45: corrige cwd apos compilar hxcpp (faltava um ../,
+          # bloco v44 rodava em game/.haxelib e nao achava source/).
           # v44 (Carlos 18/12 20:27: ainda crasha ao sair da sala e
           # SAU travando muito neste port, no antigo rodava liso).
           # SAIR DA SALA, fonte primeiro: a v43 protegeu cada etapa
