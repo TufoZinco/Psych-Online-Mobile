@@ -2144,6 +2144,97 @@ jobs:
           ])
           print('v38 login patches ok')
           PY
+          python3 <<'PY'
+          # v39 teclado virtual (Carlos 17/12 22:00: login salvando e
+          # hitbox muito melhor; falta teclado do telefone ao digitar
+          # no online). Causa: os campos do online sao FlxInputText
+          # (chat da sala, login/opcoes online, busca do downloader,
+          # post, codigo de verificacao) -- sprite Flixel que so ouve
+          # KeyboardEvent e nunca liga o text input da janela Lime
+          # (SDL_StartTextInput no Android), entao o teclado virtual
+          # nunca abre. O campo da aba Chat e TextField OpenFL sem
+          # needsSoftKeyboard. Correcao: foco no campo liga
+          # textInputEnabled, perder foco desliga, breadcrumb teclado.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v39 ok', path)
+
+          patch('source/online/objects/InputText.hx', [
+              ("class InputText extends FlxInputText {",
+               "class InputText extends FlxInputText {\n    var kbWasFocus:Bool = false;"),
+              ("    override function update(elapsed) {\n        super.update(elapsed);",
+               "    override function update(elapsed) {\n        super.update(elapsed);\n"
+               "        if (hasFocus != kbWasFocus) { kbWasFocus = hasFocus; try { lime.app.Application.current.window.textInputEnabled = hasFocus; } catch (e:Dynamic) {} mobile.MobileDiag.mark(hasFocus ? 'teclado abriu campo' : 'teclado fechou campo'); }"),
+          ])
+          patch('source/online/gui/sidebar/tabs/ChatTab.hx', [
+              ("\t\tinput.type = INPUT;",
+               "\t\tinput.type = INPUT;\n\t\tinput.needsSoftKeyboard = true;\n"
+               "\t\tinput.addEventListener(openfl.events.FocusEvent.FOCUS_IN, _ -> { try { lime.app.Application.current.window.textInputEnabled = true; } catch (e:Dynamic) {} mobile.MobileDiag.mark('teclado abriu chat'); });\n"
+               "\t\tinput.addEventListener(openfl.events.FocusEvent.FOCUS_OUT, _ -> { try { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {} mobile.MobileDiag.mark('teclado fechou chat'); });"),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0 && msg.indexOf('teclado') < 0) return;"),
+          ])
+          print('v39 patches ok')
+          PY
+          python3 <<'PY'
+          # v40 isolamento mod/base (Carlos 17/12 22:04: jogo
+          # praticamente perfeito, mas mods em conflito com o base:
+          # musica base com BF/GF de mod, semanas base bugadas).
+          # Causa: a busca extra da v31/v32 varria TODOS os mods
+          # instalados pra stages/images/characters mesmo sem mod
+          # atual (musica/semana base tem currentModDirectory=''):
+          # images/characters/bf.png, gf e storymenu/week* de
+          # qualquer mod instalado vazavam pro jogo base. Correcao:
+          # images/characters so do mod atual (+ variante assets/);
+          # varredura de todos os mods so pra stages/ (nome unico,
+          # mantem o cenario de mod da v31) e so com mod atual
+          # definido. Base usa base, mod usa seu mod. Mod global
+          # (runsGlobally) continua valendo, como no Psych.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v40 ok', path)
+
+          patch('source/backend/Paths.hx', [
+              ("static var mobileModFoldersCache:Map<String, String> = new Map();",
+               "static var mobileModFoldersCache:Map<String, String> = new Map();\n\tstatic var mobileConflitoMarked:Bool = false;"),
+              ("\t\t\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\t\t\tif (modDirectory != null && modDirectory.length > 0) extra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\t\t\tfor (mod in mobileModDirsCache) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }",
+               "\t\t\t\t\tvar extra:Array<String> = [];\n"
+               "\t\t\t\t\tif (modDirectory != null && modDirectory.length > 0) {\n"
+               "\t\t\t\t\t\textra.push(mods(modDirectory + '/assets/' + key));\n"
+               "\t\t\t\t\t\tif (key.startsWith('stages/')) for (mod in mobileModDirsCache) { extra.push(mods(mod + '/' + key)); extra.push(mods(mod + '/assets/' + key)); }\n"
+               "\t\t\t\t\t} else if (!mobileConflitoMarked) { mobileConflitoMarked = true; mobile.MobileDiag.mark('conflito base isolada: ' + key); }"),
+          ])
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0 && msg.indexOf('teclado') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0 && msg.indexOf('teclado') < 0 && msg.indexOf('conflito') < 0 && msg.indexOf('otg') < 0) return;"),
+          ])
+          # OTG: conectar teclado com jogo aberto crasha (relato
+          # 16/12, ainda na v38). Sem log novo; mecanismo provavel:
+          # teclado USB enumera como joystick/gamepad no SDL, o
+          # Flixel cria FlxGamepad sem mapping e o polling de
+          # gamepad do Controls (toda tecla, todo frame) derruba.
+          # Guarda: so polla com gamepad ativo e erro vira
+          # breadcrumb otg, nunca fecha. Teclado segue pelo
+          # FlxG.keys normalmente.
+          for fn in ('anyJustPressed', 'anyPressed', 'anyJustReleased'):
+              patch('source/backend/Controls.hx', [
+                  ("if (FlxG.gamepads." + fn + "(key) == true)",
+                   "if (FlxG.gamepads.firstActive != null && (try FlxG.gamepads." + fn + "(key) catch (e:Dynamic) { mobile.MobileDiag.mark('otg ERRO gamepad: ' + e); false; }) == true)"),
+              ])
+          print('v40 patches ok')
+          PY
           haxelib install flixel-addons 3.2.2 --quiet
           haxelib install colyseus 0.17.13 --quiet
           haxelib install grig.midi 0.0.12 --quiet
@@ -2187,4 +2278,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk36 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk38 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
