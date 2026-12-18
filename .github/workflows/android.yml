@@ -2529,7 +2529,7 @@ jobs:
                '\t\t\t\tbtn(306, 61, "1x", [82], 50); // botplay velocidade reset\n'
                '\t\t\t}'),
               ('for (cx in [1214, 1094, 974])',
-               'for (cx in botplayOn() ? [1214, 1094, 974, 66, 186, 306] : [1214, 1094, 974])'),
+               'for (cx in (botplayOn() ? [1214, 1094, 974, 66, 186, 306] : [1214, 1094, 974]))'),
               ("\t\t\tif (!hitboxMarked) { hitboxMarked = true; mobile.MobileDiag.mark('hitbox toque ' + id); }",
                "\t\t\tif (!hitboxMarked) { hitboxMarked = true; mobile.MobileDiag.mark('hitbox toque ' + id); }\n"
                "\t\t\tif (waitingReady()) { press(13); release(13); mobile.MobileDiag.mark('online ready toque'); }"),
