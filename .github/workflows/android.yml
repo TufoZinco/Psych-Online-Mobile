@@ -778,16 +778,24 @@ jobs:
           	// Chamado 1x por frame pelo TouchNav. Limpa o que ja foi lido num
           	// frame anterior e o que ninguem leu em 2 frames (nao vaza pra
           	// proxima tela).
+          	static var expired:Array<String> = [];
           	public static function tick():Void
           	{
           		tickCount++;
+          		// v47: sem alocar array de mapas/chaves todo frame;
+          		// reusa a mesma lista de expirados.
           		for (map in [justP, justR])
-          			for (id in [for (k in map.keys()) k])
+          		{
+          			expired.resize(0);
+          			for (id in map.keys())
           			{
           				var e = map.get(id);
           				if ((e[1] != -1 && e[1] < tickCount) || tickCount - e[0] > 2)
-          					map.remove(id);
+          					expired.push(id);
           			}
+          			for (id in expired)
+          				map.remove(id);
+          		}
           	}
 
           	public static function clearAll():Void
@@ -1561,7 +1569,7 @@ jobs:
                     'Ast/include/Luau/Location.h', 'Compiler/include/Luau/Compiler.h',
                     'CodeGen/include/Luau/CodeGen.h'):
               assert os.path.exists('.haxelib/hxluau/git/vendor/luau/' + h), h
-          incs = '<compilerflag value="-O2" /><compilerflag value="-DNDEBUG" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
+          incs = '<compilerflag value="-O3" /><compilerflag value="-DNDEBUG" />' + ''.join('<compilerflag value="-I${haxelib:hxluau}/vendor/luau/%s/include" />' % d
                          for d in ('Common', 'Ast', 'Compiler', 'CodeGen', 'VM'))
           tags = incs + ''.join('<file name="${haxelib:hxluau}/project/luau/include/%s" />' % os.path.basename(f) for f in files)
           # Ast/Compiler exigem C++17 (std::optional em Luau/Ast.h);
@@ -2685,6 +2693,108 @@ jobs:
           ])
           print('v44 patches ok')
           PY
+          python3 <<'PY'
+          # v47 OTIMIZACAO MAXIMA (Carlos 18/12 21:29: crash de
+          # sair da sala parou na v46; agora otimizar o maximo sem
+          # tirar nada importante, usando o APK VLKMODS de base).
+          # Por que o antigo e leve, medido no APK dele: build
+          # release (ja estamos, v44), arm64 so (ja estamos), clang
+          # 21/NDK novo (nosso NDK 25 e o que abre com Lime 8.1.3;
+          # subir Lime/NDK ja regrediu antes, nao mexer), e 574
+          # texturas ASTC (179MB) comprimidas na GPU. ASTC nao da
+          # pra aplicar em mod externo (SAU e PNG na pasta, engine
+          # nao decodifica ASTC de mod) nem converter a base sem
+          # loader proprio: fica nomeado como limite, nao removido.
+          # O que entra, tudo sem tirar mecanica/script/cenario:
+          # 1) -O3 no codigo nativo do jogo (toolchain hxcpp) e no
+          #    Luau (antes -O2): mesmo codigo, compilador trabalha
+          #    mais. Cache de objetos velho e apagado 1x (marcador)
+          #    senao o -O3 nem entraria nos .o restaurados.
+          # 2) modFolders/fileExists: resultado cacheado por
+          #    mod+chave. Antes toda sonda (imagem/som/fonte/json
+          #    que script pede no meio da musica) fazia exists() em
+          #    armazenamento externo, mod atual + globais. Agora
+          #    repete = mapa. Arquivo novo com jogo aberto so
+          #    aparece ao reabrir (mod instalado ja pedia isso).
+          # 3) clearUnusedMemory/clearStoredMemory: contains() em
+          #    array com duplicatas era O(n^2) no loading; agora
+          #    monta mapa 1x. Nada a mais e liberado.
+          # 4) callOnScripts/callOnLuas: sem script, sai sem
+          #    alocar; lista de scripts fechados so nasce se
+          #    precisar. Callback nenhum e pulado.
+          # 5) MobileInput.tick sem array novo todo frame (acima).
+          # Removido: nada de jogo. So custo repetido.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v47 ok', path)
+
+          # 1) -O3 toolchain hxcpp (arquivo do hxcpp git instalado)
+          import glob
+          tc = glob.glob('.haxelib/hxcpp/git/toolchain/android-toolchain.xml')
+          assert len(tc) == 1, tc
+          t = open(tc[0]).read()
+          assert t.count('-O2') >= 1, 'sem -O2 no toolchain hxcpp'
+          open(tc[0], 'w').write(t.replace('-O2', '-O3'))
+          print('v47 ok toolchain hxcpp -O3', t.count('-O2'), 'flags')
+
+          patch('source/backend/Paths.hx', [
+              ("static var mobileModFoldersCache:Map<String, String> = new Map();",
+               "static var mobileModFoldersCache:Map<String, String> = new Map();\n\tstatic var mobileModFoldersResultCache:Map<String, String> = new Map();\n\tstatic var mobileFileExistsCache:Map<String, Bool> = new Map();"),
+              # 2) wrapper com cache em volta do modFolders original
+              ("static public function modFolders(key:String, ?modDirectory:String) {\n\t\tmodDirectory ??= Mods.currentModDirectory;",
+               "static public function modFolders(key:String, ?modDirectory:String) {\n"
+               "\t\tvar md:String = modDirectory ?? Mods.currentModDirectory;\n"
+               "\t\tvar ck:String = (md != null ? md : '') + '|' + key;\n"
+               "\t\tif (mobileModFoldersResultCache.exists(ck)) return mobileModFoldersResultCache.get(ck);\n"
+               "\t\tvar r:String = mobileModFoldersInner(key, md);\n"
+               "\t\tmobileModFoldersResultCache.set(ck, r);\n"
+               "\t\treturn r;\n"
+               "\t}\n\n"
+               "\tstatic function mobileModFoldersInner(key:String, ?modDirectory:String) {\n"
+               "\t\tmodDirectory ??= Mods.currentModDirectory;"),
+              # 2b) fileExists cacheado (mesma resposta, sem sonda)
+              ("\tpublic static function fileExists(key:String, type:AssetType, ?ignoreMods:Bool = false, ?library:String = null)\n\t{",
+               "\tpublic static function fileExists(key:String, type:AssetType, ?ignoreMods:Bool = false, ?library:String = null)\n\t{\n"
+               "\t\tvar fck:String = (Mods.currentModDirectory != null ? Mods.currentModDirectory : '') + '|' + key + '|' + type + '|' + ignoreMods + '|' + (library != null ? library : '');\n"
+               "\t\tif (mobileFileExistsCache.exists(fck)) return mobileFileExistsCache.get(fck);\n"
+               "\t\tvar fr:Bool = mobileFileExistsInner(key, type, ignoreMods, library);\n"
+               "\t\tmobileFileExistsCache.set(fck, fr);\n"
+               "\t\treturn fr;\n"
+               "\t}\n\n"
+               "\tstatic function mobileFileExistsInner(key:String, type:AssetType, ?ignoreMods:Bool = false, ?library:String = null)\n\t{"),
+              # 3) clearUnusedMemory O(n) em vez de contains O(n^2)
+              ("\tpublic static function clearUnusedMemory() {\n\t\t// clear non local assets in the tracked assets list\n\t\tfor (key in currentTrackedAssets.keys()) {\n\t\t\t// if it is not currently contained within the used local assets\n\t\t\tif (!localTrackedAssets.contains(key) && !dumpExclusions.contains(key)) {",
+               "\tpublic static function clearUnusedMemory() {\n"
+               "\t\tvar localSet:Map<String, Bool> = new Map();\n"
+               "\t\tfor (k in localTrackedAssets) localSet.set(k, true);\n"
+               "\t\tfor (key in currentTrackedAssets.keys()) {\n"
+               "\t\t\tif (!localSet.exists(key) && !dumpExclusions.contains(key)) {"),
+              ("\t\tfor (key in currentTrackedSounds.keys()) {\n\t\t\tif (!localTrackedAssets.contains(key) && !dumpExclusions.contains(key) && key != null) {",
+               "\t\tvar localSet2:Map<String, Bool> = new Map();\n"
+               "\t\tfor (k in localTrackedAssets) localSet2.set(k, true);\n"
+               "\t\tfor (key in currentTrackedSounds.keys()) {\n"
+               "\t\t\tif (!localSet2.exists(key) && !dumpExclusions.contains(key) && key != null) {"),
+          ])
+          patch('source/states/PlayState.hx', [
+              # 4) sem script nenhum: sai sem alocar args/listas
+              ("\t\tif (ClientPrefs.data.filterScriptFunctions && !ESSENTIAL_SCRIPT_FUNCTIONS.contains(funcToCall))\n\t\t\treturn returnVal;",
+               "\t\tif (ClientPrefs.data.filterScriptFunctions && !ESSENTIAL_SCRIPT_FUNCTIONS.contains(funcToCall))\n\t\t\treturn returnVal;\n\n"
+               "\t\tif (luaArray.length < 1 && hscriptArray.length < 1)\n\t\t\treturn returnVal;"),
+              ("\t\tvar arr:Array<FunkinLua> = [];",
+               "\t\tvar arr:Array<FunkinLua> = null;"),
+              ("\t\t\tif(script.closed)\n\t\t\t{\n\t\t\t\tarr.push(script);",
+               "\t\t\tif(script.closed)\n\t\t\t{\n\t\t\t\tif (arr == null) arr = [];\n\t\t\t\tarr.push(script);"),
+              ("\t\t\tif(script.closed) arr.push(script);",
+               "\t\t\tif(script.closed) { if (arr == null) arr = []; arr.push(script); }"),
+              ("\t\tif(arr.length > 0)",
+               "\t\tif(arr != null && arr.length > 0)"),
+          ])
+          print('v47 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -2708,6 +2818,15 @@ jobs:
         run: |
           cd game
           rm -rf export/release/android/bin
+          # v47: objetos restaurados do cache foram compilados
+          # -O2; sem apagar, o -O3 nao entraria neles. Marcador
+          # fica no cache, entao so a primeira compilacao e longa.
+          if [ ! -f export/release/android/obj/.v47-o3 ]; then
+            rm -rf export/release/android/obj
+            mkdir -p export/release/android/obj
+            touch export/release/android/obj/.v47-o3
+            echo "v47: cache de objetos apagado pro -O3"
+          fi
           if [ ! -f mobile-release.keystore ]; then
             keytool -genkeypair -keystore mobile-release.keystore -storepass psychonline -keypass psychonline -alias psychonline -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Psych Online Mobile, O=Unofficial Port, C=BR"
           fi
@@ -2729,4 +2848,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk42 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk43 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
