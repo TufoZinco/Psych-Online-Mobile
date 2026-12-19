@@ -2611,6 +2611,9 @@ jobs:
           haxelib git hxcpp https://github.com/HaxeFoundation/hxcpp --quiet
           cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && cd ../../../../..
           python3 <<'PY'
+          # v46: apksigner por glob expandia varias versoes de
+          # build-tools e a segunda virava comando (Unsupported
+          # command) apos BUILD SUCCESSFUL; agora pega so a maior.
           # v45: corrige cwd apos compilar hxcpp (faltava um ../,
           # bloco v44 rodava em game/.haxelib e nao achava source/).
           # v44 (Carlos 18/12 20:27: ainda crasha ao sair da sala e
@@ -2716,7 +2719,8 @@ jobs:
           APK=$(find export -name '*.apk' | head -1)
           test -n "$APK"
           ls -la "$APK"
-          "$ANDROID_HOME"/build-tools/*/apksigner verify "$APK" && echo "APK release assinado ok: $APK"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify "$APK" && echo "APK release assinado ok: $APK"
       - uses: actions/upload-artifact@v4
         with:
           name: PsychOnlineMobile
