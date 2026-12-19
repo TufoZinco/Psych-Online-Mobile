@@ -2805,6 +2805,41 @@ jobs:
                "\t\tif(arr != null && arr.length > 0)"),
           ])
           print('v47 patches ok')
+          # v49: crash aleatorio ao TERMINAR musica SAU, online e
+          # offline (Carlos 19/12). Caminho comum: endSong ->
+          # onEndSong scripts -> salvar score -> switch Results/
+          # ResultsSolo -> PlayState.destroy (fecha Luau/hscript,
+          # stage, super.destroy) -> Results create (loadTopMod,
+          # reload weeks / sound destroy). Sem log ainda, entao:
+          # breadcrumb por etapa (ultima linha = onde morreu) +
+          # destroy de script protegido um a um (excecao num
+          # onDestroy nao fecha o jogo nem impede os outros).
+          # Nada removido; otimizacao/login/leave-room intactos.
+          patch('source/states/PlayState.hx', [
+              ("\tpublic function endSong()\n\t{",
+               "\tpublic function endSong()\n\t{\n\t\tmobile.MobileDiag.mark('fim musica inicio online=' + GameClient.isConnected());"),
+              ("\t\tvar ret:Dynamic = callOnScripts('onEndSong', null, true);",
+               "\t\tmobile.MobileDiag.mark('fim musica onEndSong scripts');\n\t\tvar ret:Dynamic = callOnScripts('onEndSong', null, true);\n\t\tmobile.MobileDiag.mark('fim musica onEndSong ok');"),
+              ("\t\t\ttransitioning = true;\n\t\t}\n\t\treturn true;",
+               "\t\t\ttransitioning = true;\n\t\t\tmobile.MobileDiag.mark('fim musica switch results');\n\t\t}\n\t\treturn true;"),
+              ("\toverride function destroy() {\n\t\t#if LUA_ALLOWED\n\t\tfor (i in 0...luaArray.length) {\n\t\t\tvar lua:FunkinLua = luaArray[0];\n\t\t\tlua.call('onDestroy', []);\n\t\t\tlua.stop();\n\t\t}",
+               "\toverride function destroy() {\n\t\tmobile.MobileDiag.mark('playstate destroy inicio');\n\t\t#if LUA_ALLOWED\n\t\tfor (i in 0...luaArray.length) {\n\t\t\tvar lua:FunkinLua = luaArray[0];\n\t\t\tif (lua == null) break;\n\t\t\ttry { lua.call('onDestroy', []); } catch (e:Dynamic) { mobile.MobileDiag.mark('playstate destroy lua onDestroy ERRO'); }\n\t\t\ttry { lua.stop(); } catch (e:Dynamic) { mobile.MobileDiag.mark('playstate destroy lua stop ERRO'); luaArray.remove(lua); }\n\t\t}\n\t\tmobile.MobileDiag.mark('playstate destroy lua ok');"),
+              ("\t\tfor (script in hscriptArray)\n\t\t\tif(script != null)\n\t\t\t{\n\t\t\t\tscript.call('onDestroy');\n\t\t\t\tscript.destroy();\n\t\t\t}",
+               "\t\tfor (script in hscriptArray)\n\t\t\tif(script != null)\n\t\t\t{\n\t\t\t\ttry { script.call('onDestroy'); } catch (e:Dynamic) { mobile.MobileDiag.mark('playstate destroy hscript onDestroy ERRO'); }\n\t\t\t\ttry { script.destroy(); } catch (e:Dynamic) { mobile.MobileDiag.mark('playstate destroy hscript destroy ERRO'); }\n\t\t\t}\n\t\tmobile.MobileDiag.mark('playstate destroy hscript ok');"),
+              ("\t\tstagesFunc(function(stage:BaseStage) stage.destroy());",
+               "\t\ttry { stagesFunc(function(stage:BaseStage) stage.destroy()); } catch (e:Dynamic) { mobile.MobileDiag.mark('playstate destroy stage ERRO'); }\n\t\tmobile.MobileDiag.mark('playstate destroy stage ok');"),
+          ])
+          patch('source/online/states/ResultsSoloState.hx', [
+              ("    override function create() {\n        super.create();",
+               "    override function create() {\n        mobile.MobileDiag.mark('results solo create inicio');\n        super.create();"),
+              ("\t\tFlxG.sound.destroy(true);\n\n\t\tMods.loadTopMod();",
+               "\t\tFlxG.sound.destroy(true);\n\t\tmobile.MobileDiag.mark('results solo sound destroy ok');\n\t\tMods.loadTopMod();\n\t\tmobile.MobileDiag.mark('results solo loadTopMod ok');"),
+          ])
+          patch('source/online/states/ResultsState.hx', [
+              ("\t\tWeekData.reloadWeekFiles(false);",
+               "\t\tmobile.MobileDiag.mark('results online create inicio');\n\t\tWeekData.reloadWeekFiles(false);\n\t\tmobile.MobileDiag.mark('results online weeks ok');"),
+          ])
+          print('v49 patches ok')
           PY
       - name: Configurar Android
         run: |
@@ -2859,4 +2894,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk43 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk44 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
