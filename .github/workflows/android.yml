@@ -2732,14 +2732,25 @@ jobs:
               open(path, 'w').write(s)
               print('v47 ok', path)
 
-          # 1) -O3 toolchain hxcpp (arquivo do hxcpp git instalado)
+          # 1) -O3 toolchain hxcpp (arquivos do hxcpp git instalado)
+          # v48: o hxcpp atual separou o clang em
+          # android-toolchain-clang.xml e o -O2 mora la, nao mais
+          # no android-toolchain.xml (v47 caiu no assert
+          # 'sem -O2 no toolchain hxcpp' nas Dependencias).
+          # Varre todos os toolchain/*.xml e troca onde houver.
           import glob
-          tc = glob.glob('.haxelib/hxcpp/git/toolchain/android-toolchain.xml')
-          assert len(tc) == 1, tc
-          t = open(tc[0]).read()
-          assert t.count('-O2') >= 1, 'sem -O2 no toolchain hxcpp'
-          open(tc[0], 'w').write(t.replace('-O2', '-O3'))
-          print('v47 ok toolchain hxcpp -O3', t.count('-O2'), 'flags')
+          tc = sorted(glob.glob('.haxelib/hxcpp/git/toolchain/*.xml'))
+          assert tc, 'sem toolchain hxcpp'
+          total = 0
+          for path in tc:
+              t = open(path).read()
+              n = t.count('-O2')
+              if n:
+                  open(path, 'w').write(t.replace('-O2', '-O3'))
+                  print('v48 ok toolchain hxcpp -O3', path, n, 'flags')
+                  total += n
+          assert total >= 1, 'sem -O2 em nenhum toolchain hxcpp'
+          print('v48 ok toolchain hxcpp -O3 total', total, 'flags')
 
           patch('source/backend/Paths.hx', [
               ("static var mobileModFoldersCache:Map<String, String> = new Map();",
