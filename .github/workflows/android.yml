@@ -2840,6 +2840,193 @@ jobs:
                "\t\tmobile.MobileDiag.mark('results online create inicio');\n\t\tWeekData.reloadWeekFiles(false);\n\t\tmobile.MobileDiag.mark('results online weeks ok');"),
           ])
           print('v49 patches ok')
+
+          # v50: mods em tempo real sem reentrar no jogo (Carlos
+          # 20/12) + breadcrumbs dos crashs online do nada.
+          # Fonte primeiro: MusicBeatState.create ja zera
+          # Mods.updatedOnState (entrar numa tela reescaneia a
+          # lista) e Freeplay/Room/Skins recarregam weeks/skins no
+          # create. O que prendia o mod novo era: (1) caches da
+          # v47 em Paths (modFolders/fileExists guardam tambem o
+          # "nao achei" pra sempre), (2) globalMods velho, (3)
+          # tela ja aberta (Freeplay/Skins/sala) nao reconstrói
+          # sozinha. Correcao: assinatura leve da pasta mods/
+          # (nome+mtime+contagem de weeks/characters) a cada 2s
+          # fora da gameplay e ao voltar o foco; mudou -> limpa
+          # caches, reparseia lista/globais, recarrega weeks e
+          # reconstrói Freeplay/Skins; na sala nao reconstrói
+          # (conexao intacta), so reverifica musica/stage.
+          # Durante a musica nao mexe (sem lag/crash no meio).
+          open('source/mobile/MobileModsRefresh.hx', 'w').write("""package mobile;
+          
+          import backend.Mods;
+          import backend.Paths;
+          import backend.WeekData;
+          import flixel.FlxG;
+          import sys.FileSystem;
+          
+          class MobileModsRefresh
+          {
+          \tstatic var lastSignature:String = null;
+          \tstatic var timer:Float = 0;
+          
+          \tpublic static function poll(elapsed:Float):Bool
+          \t{
+          \t\ttimer -= elapsed;
+          \t\tif (timer > 0)
+          \t\t\treturn false;
+          \t\ttimer = 2.0;
+          \t\treturn check();
+          \t}
+          
+          \tpublic static function checkNow():Bool
+          \t{
+          \t\ttimer = 2.0;
+          \t\treturn check();
+          \t}
+          
+          \tstatic function check(rebuild:Bool = true):Bool
+          \t{
+          \t\ttry
+          \t\t{
+          \t\t\tvar stateName:String = Type.getClassName(Type.getClass(FlxG.state));
+          \t\t\tif (stateName == null || stateName.indexOf('PlayState') >= 0)
+          \t\t\t\treturn false;
+          \t\t\tvar sig:String = signature();
+          \t\t\tif (lastSignature == null)
+          \t\t\t{
+          \t\t\t\tlastSignature = sig;
+          \t\t\t\treturn false;
+          \t\t\t}
+          \t\t\tif (sig == lastSignature)
+          \t\t\t\treturn false;
+          \t\t\tlastSignature = sig;
+          \t\t\tmobile.MobileDiag.mark('mods mudaram, recarregando estado=' + stateName);
+          \t\t\tPaths.clearMobileModCaches();
+          \t\t\tMods.updatedOnState = false;
+          \t\t\tMods.parseList();
+          \t\t\tMods.pushGlobalMods();
+          \t\t\ttry { WeekData.reloadWeekFiles(false); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods reload weeks ERRO: ' + e); }
+          \t\t\tmobile.MobileDiag.mark('mods recarregados ok');
+          \t\t\tif (rebuild && stateName.indexOf('FreeplayState') >= 0)
+          \t\t\t\tFlxG.switchState(() -> new states.FreeplayState());
+          \t\t\telse if (rebuild && stateName.indexOf('SkinsState') >= 0)
+          \t\t\t\tFlxG.switchState(() -> new online.states.SkinsState());
+          \t\t\treturn true;
+          \t\t}
+          \t\tcatch (e:Dynamic)
+          \t\t{
+          \t\t\tmobile.MobileDiag.mark('mods refresh ERRO: ' + e);
+          \t\t\treturn false;
+          \t\t}
+          \t}
+          
+          \tstatic function stamp(path:String):String
+          \t{
+          \t\ttry
+          \t\t{
+          \t\t\tif (!FileSystem.exists(path))
+          \t\t\t\treturn '-';
+          \t\t\tvar st = FileSystem.stat(path);
+          \t\t\tvar extra:String = FileSystem.isDirectory(path) ? Std.string(FileSystem.readDirectory(path).length) : Std.string(st.size);
+          \t\t\treturn Std.string(st.mtime.getTime()) + ':' + extra;
+          \t\t}
+          \t\tcatch (e:Dynamic)
+          \t\t{
+          \t\t\treturn '?';
+          \t\t}
+          \t}
+          
+          \tstatic function signature():String
+          \t{
+          \t\tvar root:String = Paths.mods();
+          \t\tif (!FileSystem.exists(root))
+          \t\t\treturn '';
+          \t\tvar dirs:Array<String> = FileSystem.readDirectory(root);
+          \t\tdirs.sort(Reflect.compare);
+          \t\tvar parts:Array<String> = [];
+          \t\tfor (dir in dirs)
+          \t\t{
+          \t\t\tvar path:String = root + dir;
+          \t\t\tif (!FileSystem.isDirectory(path) || Mods.ignoreModFolders.contains(dir.toLowerCase()))
+          \t\t\t\tcontinue;
+          \t\t\tparts.push(dir + '=' + stamp(path));
+          \t\t\tfor (sub in ['pack.json', 'weeks', 'characters', 'data', 'songs', 'stages', 'scripts'])
+          \t\t\t\tparts.push(sub + '=' + stamp(path + '/' + sub));
+          \t\t}
+          \t\treturn parts.join('|');
+          \t}
+          }
+          """)
+          patch('source/backend/Paths.hx', [
+              ("static var mobileFileExistsCache:Map<String, Bool> = new Map();",
+               "static var mobileFileExistsCache:Map<String, Bool> = new Map();\n\n\tpublic static function clearMobileModCaches():Void\n\t{\n\t\tmobileModDirsCache = null;\n\t\tmobileModFoldersCache.clear();\n\t\tmobileModFoldersResultCache.clear();\n\t\tmobileFileExistsCache.clear();\n\t}"),
+          ])
+          patch('source/backend/MusicBeatState.hx', [
+              ("\t\t#if MODS_ALLOWED Mods.updatedOnState = false; #end",
+               "\t\t#if MODS_ALLOWED Mods.updatedOnState = false; mobile.MobileModsRefresh.checkNow(false); #end"),
+              ("\toverride function update(elapsed:Float)\n\t{\n\t\tif (theWorld)",
+               "\toverride public function onFocus():Void\n\t{\n\t\tsuper.onFocus();\n\t\t#if MODS_ALLOWED mobile.MobileModsRefresh.checkNow(); #end\n\t}\n\n\toverride function update(elapsed:Float)\n\t{\n\t\t#if MODS_ALLOWED mobile.MobileModsRefresh.poll(elapsed); #end\n\t\tif (theWorld)"),
+          ])
+          patch('source/online/states/RoomState.hx', [
+              ("\t\tWeekData.reloadWeekFiles(false);\n\t\tfor (i in 0...WeekData.weeksList.length) {",
+               "\t\tmobile.MobileDiag.mark('online sala create inicio');\n\t\tWeekData.reloadWeekFiles(false);\n\t\tfor (i in 0...WeekData.weeksList.length) {"),
+              ("    override function update(elapsed:Float) {\n\t\tif (GameClient.getPlayerSelf() == null) {",
+               "    override function update(elapsed:Float) {\n\t\tif (mobile.MobileModsRefresh.poll(elapsed)) { mobile.MobileDiag.mark('online sala mods novos, reverificando musica'); try { verifyDownloadMod(true, true); } catch (e:Dynamic) { mobile.MobileDiag.mark('online sala reverificar ERRO: ' + e); } try { checkStage(); } catch (e:Dynamic) { mobile.MobileDiag.mark('online sala stage ERRO: ' + e); } }\n\t\tif (GameClient.getPlayerSelf() == null) {"),
+          ])
+          patch('source/online/GameClient.hx', [
+              ("\t\tGameClient.room.onError += (code:Int, e:String) -> {\n\t\t\tLog.error(\"Room.onError: \" + code + \" - \" + e);",
+               "\t\tGameClient.room.onError += (code:Int, e:String) -> {\n\t\t\tmobile.MobileDiag.mark('online sala onError codigo=' + code);\n\t\t\tLog.error(\"Room.onError: \" + code + \" - \" + e);"),
+              ("\t\tGameClient.room.onLeave += (code) -> {\n\t\t\tLog.infoTrace(code);",
+               "\t\tGameClient.room.onLeave += (code) -> {\n\t\t\tmobile.MobileDiag.mark('online sala onLeave codigo=' + code);\n\t\t\tLog.infoTrace(code);"),
+              ("\t\tGameClient.room.onMessage(\"gameStarted\", function(message) {\n\t\t\tWaiter.putPersist(() -> {",
+               "\t\tGameClient.room.onMessage(\"gameStarted\", function(message) {\n\t\t\tmobile.MobileDiag.mark('online musica gameStarted');\n\t\t\tWaiter.putPersist(() -> {\n\t\t\t\ttry {"),
+              ("\t\t\t\t#if (MODS_ALLOWED && DISCORD_ALLOWED)\n\t\t\t\tDiscordClient.loadModRPC();\n\t\t\t\t#end\n\t\t\t});\n\t\t});",
+               "\t\t\t\t#if (MODS_ALLOWED && DISCORD_ALLOWED)\n\t\t\t\tDiscordClient.loadModRPC();\n\t\t\t\t#end\n\t\t\t\tmobile.MobileDiag.mark('online musica carregando ok');\n\t\t\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('online musica gameStarted ERRO: ' + e); }\n\t\t\t});\n\t\t});"),
+              ("\t\t\t\tcatch (exc:Dynamic) {\n\t\t\t\t\tLog.error(exc);\n\t\t\t\t}",
+               "\t\t\t\tcatch (exc:Dynamic) {\n\t\t\t\t\tmobile.MobileDiag.mark('online musica checkChart ERRO: ' + exc);\n\t\t\t\t\tLog.error(exc);\n\t\t\t\t}"),
+          ])
+          print('v50 patches ok')
+          PY
+      - name: Ajustes mobile v51
+        run: |
+          cd game
+          python3 <<'PY'
+          # v51 (Carlos 20/12): sala online, botao A e downloader.
+          # 1) Clique/Enter generico na sala nao conta mais como
+          #    accept: a v42 transformava clique em qualquer lugar
+          #    (curSelected -1) em play/startGame antes da tela de
+          #    confirmar comecar a musica. Agora so age com item
+          #    selecionado de verdade (dpad/hover) e clique so
+          #    conta em cima de um icone da sala. Confirmar o
+          #    inicio continua na tela ready do PlayState.
+          # 2) Botao A da sala sai de cima do icone de
+          #    configuracoes (canto inferior direito, 100x100 em
+          #    y 600-700) e sobe pra y 481, livre dos icones.
+          # 3) Mod downloader: paginas so trocavam com Q/E do
+          #    teclado. Botoes de toque < pg / pg > nos cantos
+          #    superiores mandam Q/E.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v51 ok', path)
+
+          patch('source/online/states/RoomState.hx', [
+              ("\t\t\tif (curSelected == -1 && ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || FlxG.mouse.justPressed)) curSelected = 2;\n"
+               "\t\t\tif ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || FlxG.mouse.justPressed) {",
+               "\t\t\tvar roomIconClick = FlxG.mouse.justPressed && (FlxG.mouse.overlaps(settingsIconBg, camHUD) || FlxG.mouse.overlaps(chatIconBg, camHUD) || FlxG.mouse.overlaps(playIconBg, camHUD) || FlxG.mouse.overlaps(roomCodeBg, camHUD) || FlxG.mouse.overlaps(songNameBg, camHUD) || FlxG.mouse.overlaps(verifyModBg, camHUD));\n"
+               "\t\t\tif (curSelected != -1 && ((!FlxG.keys.pressed.ALT && controls.ACCEPT) || roomIconClick)) {"),
+          ])
+          patch('source/mobile/TouchNav.hx', [
+              ('\t\t\tbtn(1214, 654, "A", [13]); // ENTER aceita/comeca a partida',
+               '\t\t\tbtn(1217, 481, "A", [13]); // ENTER no item selecionado, fora das configuracoes'),
+              ('\t\t\tcase "downloader":\n\t\t\t\tdpad(128, 595);\n\t\t\t\tacceptBack();\n\t\t\t\tbtn(974, 654, "tab", [9]);',
+               '\t\t\tcase "downloader":\n\t\t\t\tdpad(128, 595);\n\t\t\t\tacceptBack();\n\t\t\t\tbtn(974, 654, "tab", [9]);\n\t\t\t\tbtn(66, 61, "< pg", [81], 50); // Q pagina anterior\n\t\t\t\tbtn(1214, 61, "pg >", [69], 50); // E proxima pagina'),
+          ])
+          print('v51 patches ok')
           PY
       - name: Configurar Android
         run: |
@@ -2894,4 +3081,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk44 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk46 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
