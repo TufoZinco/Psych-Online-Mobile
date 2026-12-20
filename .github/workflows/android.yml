@@ -2879,10 +2879,10 @@ jobs:
           \t\treturn check();
           \t}
           
-          \tpublic static function checkNow():Bool
+          \tpublic static function checkNow(rebuild:Bool = true):Bool
           \t{
           \t\ttimer = 2.0;
-          \t\treturn check();
+          \t\treturn check(rebuild);
           \t}
           
           \tstatic function check(rebuild:Bool = true):Bool
@@ -2978,7 +2978,7 @@ jobs:
               ("\t\tGameClient.room.onError += (code:Int, e:String) -> {\n\t\t\tLog.error(\"Room.onError: \" + code + \" - \" + e);",
                "\t\tGameClient.room.onError += (code:Int, e:String) -> {\n\t\t\tmobile.MobileDiag.mark('online sala onError codigo=' + code);\n\t\t\tLog.error(\"Room.onError: \" + code + \" - \" + e);"),
               ("\t\tGameClient.room.onLeave += (code) -> {\n\t\t\tLog.infoTrace(code);",
-               "\t\tGameClient.room.onLeave += (code) -> {\n\t\t\tmobile.MobileDiag.mark('online sala onLeave codigo=' + code);\n\t\t\tLog.infoTrace(code);"),
+               "\t\tGameClient.room.onLeave += (code:Int) -> {\n\t\t\tmobile.MobileDiag.mark('online sala onLeave codigo=' + code);\n\t\t\tLog.infoTrace(code);"),
               ("\t\tGameClient.room.onMessage(\"gameStarted\", function(message) {\n\t\t\tWaiter.putPersist(() -> {",
                "\t\tGameClient.room.onMessage(\"gameStarted\", function(message) {\n\t\t\tmobile.MobileDiag.mark('online musica gameStarted');\n\t\t\tWaiter.putPersist(() -> {\n\t\t\t\ttry {"),
               ("\t\t\t\t#if (MODS_ALLOWED && DISCORD_ALLOWED)\n\t\t\t\tDiscordClient.loadModRPC();\n\t\t\t\t#end\n\t\t\t});\n\t\t});",
