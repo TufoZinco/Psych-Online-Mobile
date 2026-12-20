@@ -3028,6 +3028,194 @@ jobs:
           ])
           print('v51 patches ok')
           PY
+      - name: Ajustes mobile v53
+        run: |
+          cd game
+          python3 <<'PY'
+          # v53 (Carlos 20/12): lag de ~200ms repetindo no
+          # Freeplay/seletor, nao tinha no APK anterior.
+          # Causa: assinatura de mods da v50 inteira num
+          # frame a cada 2s (8 pastas x mods, exists+stat+
+          # isDirectory+readDirectory no externo). Correcao
+          # sem remover a funcao: varredura incremental
+          # ~2ms/frame, stamp so stat, relogio real, pausa
+          # na gameplay. Reescreve so o MobileModsRefresh.
+          open('source/mobile/MobileModsRefresh.hx', 'w').write("""package mobile;
+          
+          import backend.Mods;
+          import backend.Paths;
+          import backend.WeekData;
+          import flixel.FlxG;
+          import sys.FileSystem;
+          
+          // v53: a assinatura da v50 rodava inteira num frame so a cada
+          // 2s: pra cada mod, 8 pastas com exists+stat+isDirectory+
+          // readDirectory no armazenamento externo. Com varios mods isso
+          // travava ~200ms (Carlos 20/12, lag no Freeplay/seletor; no
+          // APK anterior nao tinha). Agora a varredura e incremental:
+          // no maximo ~2ms por frame, stamp so com stat (mtime+size, sem
+          // listar subpasta), relogio real em vez de acumular elapsed
+          // (a sala chamava poll 2x por frame e encurtava o intervalo)
+          // e pausa durante a gameplay. Deteccao continua a cada ~2s
+          // fora da musica e ao voltar o foco/entrar numa tela; mudou,
+          // recarrega e reconstrói Freeplay/Skins igual a v50.
+          class MobileModsRefresh
+          {
+          \tstatic var lastSignature:String = null;
+          \tstatic var nextScanAt:Float = 0;
+          \tstatic var scanning:Bool = false;
+          \tstatic var queueLabels:Array<String> = [];
+          \tstatic var queuePaths:Array<String> = [];
+          \tstatic var queueIndex:Int = 0;
+          \tstatic var parts:Array<String> = [];
+          \tstatic var lastStepAt:Float = 0;
+          
+          \tstatic function stateName():String
+          \t{
+          \t\tvar name:String = Type.getClassName(Type.getClass(FlxG.state));
+          \t\treturn name == null ? '' : name;
+          \t}
+          
+          \tstatic function inPlayState():Bool
+          \t{
+          \t\treturn stateName().indexOf('PlayState') >= 0;
+          \t}
+          
+          \tpublic static function poll(elapsed:Float):Bool
+          \t{
+          \t\tif (inPlayState())
+          \t\t\treturn false;
+          \t\tif (!scanning)
+          \t\t{
+          \t\t\tif (haxe.Timer.stamp() < nextScanAt)
+          \t\t\t\treturn false;
+          \t\t\tstartScan();
+          \t\t}
+          \t\treturn scanning ? stepScan() : false;
+          \t}
+          
+          \tpublic static function checkNow(rebuild:Bool = true):Bool
+          \t{
+          \t\t// So comeca a varredura; quem termina e o poll do
+          \t\t// update, espalhado pelos frames seguintes.
+          \t\tif (!inPlayState() && !scanning)
+          \t\t\tstartScan();
+          \t\treturn false;
+          \t}
+          
+          \tstatic function startScan():Void
+          \t{
+          \t\tqueueLabels = [];
+          \t\tqueuePaths = [];
+          \t\tqueueIndex = 0;
+          \t\tparts = [];
+          \t\ttry
+          \t\t{
+          \t\t\tvar root:String = Paths.mods();
+          \t\t\tif (FileSystem.exists(root))
+          \t\t\t{
+          \t\t\t\tvar dirs:Array<String> = FileSystem.readDirectory(root);
+          \t\t\t\tdirs.sort(Reflect.compare);
+          \t\t\t\tfor (dir in dirs)
+          \t\t\t\t{
+          \t\t\t\t\tvar path:String = root + dir;
+          \t\t\t\t\tif (Mods.ignoreModFolders.contains(dir.toLowerCase()) || !FileSystem.isDirectory(path))
+          \t\t\t\t\t\tcontinue;
+          \t\t\t\t\tqueueLabels.push(dir);
+          \t\t\t\t\tqueuePaths.push(path);
+          \t\t\t\t\tfor (sub in ['pack.json', 'weeks', 'characters', 'data', 'songs', 'stages', 'scripts'])
+          \t\t\t\t\t{
+          \t\t\t\t\t\tqueueLabels.push(dir + '/' + sub);
+          \t\t\t\t\t\tqueuePaths.push(path + '/' + sub);
+          \t\t\t\t\t}
+          \t\t\t\t}
+          \t\t\t}
+          \t\t\tscanning = true;
+          \t\t}
+          \t\tcatch (e:Dynamic)
+          \t\t{
+          \t\t\tscanning = false;
+          \t\t\tnextScanAt = haxe.Timer.stamp() + 2.0;
+          \t\t\tmobile.MobileDiag.mark('mods refresh ERRO: ' + e);
+          \t\t}
+          \t}
+          
+          \tstatic function stepScan():Bool
+          \t{
+          \t\tvar now:Float = haxe.Timer.stamp();
+          \t\t// Sala chama poll 2x no mesmo frame (update dela +
+          \t\t// MusicBeatState): o segundo passo espera o proximo.
+          \t\tif (now - lastStepAt < 0.008)
+          \t\t\treturn false;
+          \t\tlastStepAt = now;
+          \t\ttry
+          \t\t{
+          \t\t\twhile (queueIndex < queuePaths.length)
+          \t\t\t{
+          \t\t\t\tparts.push(queueLabels[queueIndex] + '=' + stamp(queuePaths[queueIndex]));
+          \t\t\t\tqueueIndex++;
+          \t\t\t\tif (haxe.Timer.stamp() - now >= 0.002)
+          \t\t\t\t\tbreak;
+          \t\t\t}
+          \t\t\tif (queueIndex < queuePaths.length)
+          \t\t\t\treturn false;
+          \t\t\tscanning = false;
+          \t\t\tnextScanAt = haxe.Timer.stamp() + 2.0;
+          \t\t\treturn finishScan(parts.join('|'));
+          \t\t}
+          \t\tcatch (e:Dynamic)
+          \t\t{
+          \t\t\tscanning = false;
+          \t\t\tnextScanAt = haxe.Timer.stamp() + 2.0;
+          \t\t\tmobile.MobileDiag.mark('mods refresh ERRO: ' + e);
+          \t\t\treturn false;
+          \t\t}
+          \t}
+          
+          \tstatic function stamp(path:String):String
+          \t{
+          \t\t// mtime da pasta muda quando entra/sai arquivo nela;
+          \t\t// size cobre pack.json editado. Um stat so, sem listar.
+          \t\ttry
+          \t\t{
+          \t\t\tvar st = FileSystem.stat(path);
+          \t\t\treturn Std.string(st.mtime.getTime()) + ':' + Std.string(st.size);
+          \t\t}
+          \t\tcatch (e:Dynamic)
+          \t\t{
+          \t\t\treturn '-';
+          \t\t}
+          \t}
+          
+          \tstatic function finishScan(sig:String):Bool
+          \t{
+          \t\tif (lastSignature == null)
+          \t\t{
+          \t\t\tlastSignature = sig;
+          \t\t\treturn false;
+          \t\t}
+          \t\tif (sig == lastSignature)
+          \t\t\treturn false;
+          \t\tlastSignature = sig;
+          \t\tvar state:String = stateName();
+          \t\tmobile.MobileDiag.mark('mods mudaram, recarregando estado=' + state);
+          \t\tPaths.clearMobileModCaches();
+          \t\tMods.updatedOnState = false;
+          \t\t// pushGlobalMods ja chama parseList por dentro; o
+          \t\t// parseList separado da v50 era trabalho dobrado.
+          \t\tMods.pushGlobalMods();
+          \t\ttry { WeekData.reloadWeekFiles(false); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods reload weeks ERRO: ' + e); }
+          \t\tmobile.MobileDiag.mark('mods recarregados ok');
+          \t\tif (state.indexOf('FreeplayState') >= 0)
+          \t\t\tFlxG.switchState(() -> new states.FreeplayState());
+          \t\telse if (state.indexOf('SkinsState') >= 0)
+          \t\t\tFlxG.switchState(() -> new online.states.SkinsState());
+          \t\treturn true;
+          \t}
+          }
+          """)
+          print('v53 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3081,4 +3269,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk46 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk47 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
