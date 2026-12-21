@@ -3216,6 +3216,88 @@ jobs:
           """)
           print('v53 patches ok')
           PY
+      - name: Ajustes mobile v54
+        run: |
+          cd game
+          python3 <<'PY'
+          # v54 (Carlos 20/12 noite): cutscenes nao carregam
+          # no Online (offline ok) e teclado nao aparece pra
+          # digitar o codigo da sala.
+          # Cutscene: startCallback (dialogo/video/palco ou
+          # startCountdown) era chamado no fim do create,
+          # online com paused/waitReady e canStart=false:
+          # a cutscene tocava/esgotava atras do PRESS ACCEPT
+          # e seenCutscene virava true antes dela. Agora
+          # online o callback fica pendente e so roda no
+          # startSong (todo mundo ready); script que retorna
+          # Function_Stop no onMessageStartSong assume a
+          # cutscene e chama startCountdown no fim (canStart
+          # ja true). seenCutscene so marca quando a contagem
+          # realmente comeca.
+          # Teclado: o codigo da sala (OnlineState JOIN) e
+          # campo proprio inputWait/onKeyDown, nao o
+          # InputText da v39, e nunca ligava textInputEnabled.
+          # Agora inputWait liga/desliga o teclado virtual e
+          # backspace/enter/esc sao tratados antes do corte
+          # charCode==0 (teclado virtual manda charCode 0
+          # nessas teclas, entao nao apagava nem confirmava).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v54 ok', path)
+
+          patch('source/states/PlayState.hx', [
+              ("\tvar isReady = false;\n\tvar canStart = true;",
+               "\tvar isReady = false;\n\tvar canStart = true;\n\tvar pendingOnlineStartCallback:Bool = false;"),
+              ("\t\t\t\tstartCallback();\n\t\t\t\tstagesFunc(function(stage:BaseStage) stage.createPost());",
+               "\t\t\t\tif (GameClient.isConnected()) {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = true;\n"
+               "\t\t\t\t\tcanStart = true;\n"
+               "\t\t\t\t\tadd(waitReadySpr);\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('online cutscene pendente ate startSong');\n"
+               "\t\t\t\t} else {\n"
+               "\t\t\t\t\tstartCallback();\n"
+               "\t\t\t\t}\n"
+               "\t\t\t\tstagesFunc(function(stage:BaseStage) stage.createPost());"),
+              ("\t\tseenCutscene = true;\n\t\tinCutscene = false;\n\t\tvar ret:Dynamic = callOnScripts('onStartCountdown', null, true);\n\t\tif(ret != FunkinLua.Function_Stop) {\n\t\t\tif (!canStart) {\n\t\t\t\tcanStart = true;\n\t\t\t\tadd(waitReadySpr);\n\t\t\t\treturn false;\n\t\t\t}",
+               "\t\tinCutscene = false;\n\t\tvar ret:Dynamic = callOnScripts('onStartCountdown', null, true);\n\t\tif(ret != FunkinLua.Function_Stop) {\n\t\t\tif (!canStart) {\n\t\t\t\tcanStart = true;\n\t\t\t\tadd(waitReadySpr);\n\t\t\t\treturn false;\n\t\t\t}\n\t\t\tseenCutscene = true;"),
+              ("\t\tGameClient.room.onMessage(\"startSong\", function(_) {\n\t\t\tWaiter.put(() -> {\n\t\t\t\tif (callOnScripts('onMessageStartSong', null, true) == FunkinLua.Function_Stop)\n\t\t\t\t\treturn;\n\n\t\t\t\tisReady = true;\n\t\t\t\twaitReady = false;\n\t\t\t\tstartCountdown();\n\t\t\t});\n\t\t});",
+               "\t\tGameClient.room.onMessage(\"startSong\", function(_) {\n\t\t\tWaiter.put(() -> {\n"
+               "\t\t\t\tisReady = true;\n"
+               "\t\t\t\twaitReady = false;\n"
+               "\t\t\t\tif (callOnScripts('onMessageStartSong', null, true) == FunkinLua.Function_Stop) {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = false;\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('online cutscene do script no startSong');\n"
+               "\t\t\t\t\treturn;\n"
+               "\t\t\t\t}\n"
+               "\t\t\t\tif (pendingOnlineStartCallback) {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = false;\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('online cutscene liberada no startSong');\n"
+               "\t\t\t\t\tstartCallback();\n"
+               "\t\t\t\t} else {\n"
+               "\t\t\t\t\tstartCountdown();\n"
+               "\t\t\t\t}\n"
+               "\t\t\t});\n\t\t});"),
+          ])
+          patch('source/online/states/OnlineState.hx', [
+              ("\tvar inputWait = false;",
+               "\tvar inputWait = false;\n\tvar kbWasInputWait:Bool = false;"),
+              ("    override function update(elapsed) {\n        super.update(elapsed);\n\n        if (disableInput) return;",
+               "    override function update(elapsed) {\n        super.update(elapsed);\n"
+               "        if (inputWait != kbWasInputWait) { kbWasInputWait = inputWait; try { lime.app.Application.current.window.textInputEnabled = inputWait; } catch (e:Dynamic) {} mobile.MobileDiag.mark(inputWait ? 'teclado abriu codigo sala' : 'teclado fechou codigo sala'); }\n"
+               "\n        if (disableInput) return;"),
+              ("\toverride function destroy() {\n\t\tsuper.destroy();",
+               "\toverride function destroy() {\n\t\ttry { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {}\n\t\tsuper.destroy();"),
+              ("\t\tvar key = e.keyCode;\n\n\t\tif (e.charCode == 0) { // non-printable characters crash String.fromCharCode\n\t\t\treturn;\n\t\t}\n",
+               "\t\tvar key = e.keyCode;\n"),
+              ("\t\tvar newText:String = String.fromCharCode(e.charCode);",
+               "\t\tif (e.charCode == 0) return;\n\n\t\tvar newText:String = String.fromCharCode(e.charCode);"),
+          ])
+          print('v54 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3269,4 +3351,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk47 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk48 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
