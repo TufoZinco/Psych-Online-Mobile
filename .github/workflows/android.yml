@@ -3298,6 +3298,57 @@ jobs:
           ])
           print('v54 patches ok')
           PY
+      - name: Ajustes mobile v55
+        run: |
+          cd game
+          python3 <<'PY'
+          # v55 (Carlos 21/12): musicas base crashando na v54.
+          # Regressao provavel da v54: isConnected() e
+          # client != null || reconnecting, sem exigir sala.
+          # Base offline depois de passar pelo online podia
+          # cair no ramo pendente, add(waitReadySpr) nulo e
+          # nunca receber startSong. Agora pendente so com
+          # sala de verdade; fora dela callback roda na hora
+          # com fallback pra contagem. Breadcrumbs em cada
+          # etapa pra nomear o crash se voltar.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v55 ok', path)
+
+          patch('source/states/PlayState.hx', [
+              ("\t\t\t\tif (GameClient.isConnected()) {\n\t\t\t\t\tpendingOnlineStartCallback = true;\n\t\t\t\t\tcanStart = true;\n\t\t\t\t\tadd(waitReadySpr);\n\t\t\t\t\tmobile.MobileDiag.mark('online cutscene pendente ate startSong');\n\t\t\t\t} else {\n\t\t\t\t\tstartCallback();\n\t\t\t\t}",
+               "\t\t\t\tmobile.MobileDiag.mark('preload fim musica=' + SONG.song + ' online=' + GameClient.isConnected() + ' sala=' + (GameClient.room != null) + ' waitSpr=' + (waitReadySpr != null) + ' callback=' + (startCallback != null));\n"
+               "\t\t\t\ttry { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {}\n"
+               "\t\t\t\tif (GameClient.isConnected() && GameClient.room != null) {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = true;\n"
+               "\t\t\t\t\tcanStart = true;\n"
+               "\t\t\t\t\tif (waitReadySpr != null && members.indexOf(waitReadySpr) < 0) add(waitReadySpr);\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('online cutscene pendente ate startSong');\n"
+               "\t\t\t\t} else {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = false;\n"
+               "\t\t\t\t\tcanStart = true;\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('musica base offline liberando callback');\n"
+               "\t\t\t\t\ttry { if (startCallback != null) startCallback(); else startCountdown(); } catch (e:Dynamic) { mobile.MobileDiag.mark('callback inicio ERRO: ' + e); startCountdown(); }\n"
+               "\t\t\t\t}"),
+              ("\t\t\t\tif (pendingOnlineStartCallback) {\n\t\t\t\t\tpendingOnlineStartCallback = false;\n\t\t\t\t\tmobile.MobileDiag.mark('online cutscene liberada no startSong');\n\t\t\t\t\tstartCallback();",
+               "\t\t\t\tmobile.MobileDiag.mark('online startSong recebido pendente=' + pendingOnlineStartCallback);\n"
+               "\t\t\t\tif (pendingOnlineStartCallback) {\n"
+               "\t\t\t\t\tpendingOnlineStartCallback = false;\n"
+               "\t\t\t\t\tmobile.MobileDiag.mark('online cutscene liberada no startSong');\n"
+               "\t\t\t\t\ttry { if (startCallback != null) startCallback(); else startCountdown(); } catch (e:Dynamic) { mobile.MobileDiag.mark('online cutscene ERRO: ' + e); startCountdown(); }"),
+              ("\t\t\tif (!canStart) {\n\t\t\t\tcanStart = true;\n\t\t\t\tadd(waitReadySpr);\n\t\t\t\treturn false;\n\t\t\t}",
+               "\t\t\tif (!canStart) {\n\t\t\t\tcanStart = true;\n\t\t\t\tif (waitReadySpr != null && members.indexOf(waitReadySpr) < 0) add(waitReadySpr);\n\t\t\t\tmobile.MobileDiag.mark('startCountdown aguardando ready');\n\t\t\t\treturn false;\n\t\t\t}"),
+          ])
+          patch('source/online/states/OnlineState.hx', [
+              ("\toverride function destroy() {\n\t\ttry { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {}",
+               "\toverride function destroy() {\n\t\tmobile.MobileDiag.mark('online menu destroy teclado desligando');\n\t\ttry { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {}"),
+          ])
+          print('v55 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3351,4 +3402,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk48 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk49 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
