@@ -3349,6 +3349,333 @@ jobs:
           ])
           print('v55 patches ok')
           PY
+      - name: Ajustes mobile v56
+        run: |
+          cd game
+          python3 <<'PY'
+          # v56 (Carlos 21/12 noite): tres coisas do APK.
+          # 1) Crash ao sair e voltar pro app aberto, poucos
+          #    segundos depois: o onFocus da v50 disparava a
+          #    varredura de mods na hora do retorno e o
+          #    finishScan aplicava recarregamento/reconstrucao
+          #    de tela logo em seguida. Agora voltar o foco so
+          #    agenda: 3s de folga, assinatura precisa repetir
+          #    igual em duas varreduras (estavel) pra aplicar,
+          #    cada etapa em try/catch com breadcrumb, e nao
+          #    reconstrói tela com substate aberto nem o
+          #    downloader. Teclas de toque presas sao soltas
+          #    ao sair do foco.
+          # 2) Crash ao terminar de baixar mod pelo downloader:
+          #    a varredura detectava a pasta mudando no meio da
+          #    extracao e recarregava weeks/globais com arquivo
+          #    pela metade; e excecao na thread de instalacao
+          #    derrubava o app. Agora a varredura pausa enquanto
+          #    houver download ativo, so aplica com assinatura
+          #    estavel, instalar/apagar alerta vai em try/catch
+          #    com breadcrumb, sucesso nao troca de tela e o
+          #    jogo continua no downloader com o mod novo
+          #    entrando pelo refresh normal.
+          # 3) Freeplay: busca com F e campo proprio
+          #    searchInputWait/onKeyDown, igual ao JOIN CODE da
+          #    v54: nunca ligava textInputEnabled. Agora liga
+          #    o teclado virtual, backspace/enter/esc antes do
+          #    corte charCode==0, desliga ao sair da busca.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v56 ok', path)
+
+          patch('source/mobile/MobileDiag.hx', [
+              ("if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0 && msg.indexOf('teclado') < 0 && msg.indexOf('conflito') < 0 && msg.indexOf('otg') < 0) return;",
+               "if (msg.indexOf('ERRO') < 0 && msg.indexOf('CRASH') < 0 && msg.indexOf('login') < 0 && msg.indexOf('online') < 0 && msg.indexOf('hitbox') < 0 && msg.indexOf('teclado') < 0 && msg.indexOf('conflito') < 0 && msg.indexOf('otg') < 0 && msg.indexOf('download') < 0 && msg.indexOf('foco') < 0 && msg.indexOf('mods') < 0 && msg.indexOf('freeplay') < 0) return;"),
+          ])
+
+          open('source/mobile/MobileModsRefresh.hx', 'w').write("""package mobile;
+
+          import backend.Mods;
+          import backend.Paths;
+          import backend.WeekData;
+          import flixel.FlxG;
+          import sys.FileSystem;
+
+          // v56: alem da varredura incremental da v53, tres travas novas.
+          // (1) Pausa enquanto houver download/instalacao ativa: a pasta
+          // muda no meio da extracao e recarregar weeks/globais com
+          // arquivo pela metade crashava ao terminar de baixar.
+          // (2) Assinatura estavel: so aplica quando duas varreduras
+          // seguidas dao o mesmo resultado, nunca no meio de uma
+          // escrita (instalando, copiando de fora, voltando do foco).
+          // (3) Voltar o foco agenda com 3s de folga em vez de varrer
+          // na hora: crash poucos segundos depois de voltar pro app.
+          class MobileModsRefresh
+          {
+              static var lastSignature:String = null;
+              static var pendingSignature:String = null;
+              static var nextScanAt:Float = 0;
+              static var holdUntil:Float = 0;
+              static var scanning:Bool = false;
+              static var queueLabels:Array<String> = [];
+              static var queuePaths:Array<String> = [];
+              static var queueIndex:Int = 0;
+              static var parts:Array<String> = [];
+              static var lastStepAt:Float = 0;
+              static var downloaderClass:Class<Dynamic> = null;
+
+              static function stateName():String
+              {
+                  var name:String = Type.getClassName(Type.getClass(FlxG.state));
+                  return name == null ? '' : name;
+              }
+
+              static function inPlayState():Bool
+              {
+                  return stateName().indexOf('PlayState') >= 0;
+              }
+
+              static function downloading():Bool
+              {
+                  try
+                  {
+                      if (downloaderClass == null)
+                          downloaderClass = Type.resolveClass('online.mods.ModDownloader');
+                      if (downloaderClass == null)
+                          return false;
+                      var arr:Array<Dynamic> = cast Reflect.field(downloaderClass, 'downloaders');
+                      return arr != null && arr.length > 0;
+                  }
+                  catch (e:Dynamic)
+                  {
+                      return false;
+                  }
+              }
+
+              public static function noteResume():Void
+              {
+                  // Voltou pro app: nada de varrer/aplicar nos primeiros
+                  // segundos, que e quando o crash acontecia.
+                  scanning = false;
+                  pendingSignature = null;
+                  holdUntil = haxe.Timer.stamp() + 3.0;
+                  if (nextScanAt < holdUntil)
+                      nextScanAt = holdUntil;
+                  mobile.MobileDiag.mark('foco voltou estado=' + stateName() + ' mods scan adiado 3s');
+              }
+
+              public static function poll(elapsed:Float):Bool
+              {
+                  if (downloading())
+                  {
+                      scanning = false;
+                      return false;
+                  }
+                  if (inPlayState())
+                      return false;
+                  if (!scanning)
+                  {
+                      if (haxe.Timer.stamp() < nextScanAt)
+                          return false;
+                      startScan();
+                  }
+                  return scanning ? stepScan() : false;
+              }
+
+              public static function checkNow(rebuild:Bool = true):Bool
+              {
+                  if (!inPlayState() && !downloading() && !scanning && haxe.Timer.stamp() >= holdUntil)
+                      startScan();
+                  return false;
+              }
+
+              static function startScan():Void
+              {
+                  queueLabels = [];
+                  queuePaths = [];
+                  queueIndex = 0;
+                  parts = [];
+                  try
+                  {
+                      var root:String = Paths.mods();
+                      if (FileSystem.exists(root))
+                      {
+                          var dirs:Array<String> = FileSystem.readDirectory(root);
+                          dirs.sort(Reflect.compare);
+                          for (dir in dirs)
+                          {
+                              var path:String = root + dir;
+                              if (Mods.ignoreModFolders.contains(dir.toLowerCase()) || !FileSystem.isDirectory(path))
+                                  continue;
+                              queueLabels.push(dir);
+                              queuePaths.push(path);
+                              for (sub in ['pack.json', 'weeks', 'characters', 'data', 'songs', 'stages', 'scripts'])
+                              {
+                                  queueLabels.push(dir + '/' + sub);
+                                  queuePaths.push(path + '/' + sub);
+                              }
+                          }
+                      }
+                      scanning = true;
+                  }
+                  catch (e:Dynamic)
+                  {
+                      scanning = false;
+                      nextScanAt = haxe.Timer.stamp() + 2.0;
+                      mobile.MobileDiag.mark('mods refresh ERRO: ' + e);
+                  }
+              }
+
+              static function stepScan():Bool
+              {
+                  var now:Float = haxe.Timer.stamp();
+                  if (now - lastStepAt < 0.008)
+                      return false;
+                  lastStepAt = now;
+                  try
+                  {
+                      while (queueIndex < queuePaths.length)
+                      {
+                          parts.push(queueLabels[queueIndex] + '=' + stamp(queuePaths[queueIndex]));
+                          queueIndex++;
+                          if (haxe.Timer.stamp() - now >= 0.002)
+                              break;
+                      }
+                      if (queueIndex < queuePaths.length)
+                          return false;
+                      scanning = false;
+                      nextScanAt = haxe.Timer.stamp() + 2.0;
+                      return finishScan(parts.join('|'));
+                  }
+                  catch (e:Dynamic)
+                  {
+                      scanning = false;
+                      nextScanAt = haxe.Timer.stamp() + 2.0;
+                      mobile.MobileDiag.mark('mods refresh ERRO: ' + e);
+                      return false;
+                  }
+              }
+
+              static function stamp(path:String):String
+              {
+                  try
+                  {
+                      var st = FileSystem.stat(path);
+                      return Std.string(st.mtime.getTime()) + ':' + Std.string(st.size);
+                  }
+                  catch (e:Dynamic)
+                  {
+                      return '-';
+                  }
+              }
+
+              static function finishScan(sig:String):Bool
+              {
+                  if (lastSignature == null)
+                  {
+                      lastSignature = sig;
+                      pendingSignature = null;
+                      return false;
+                  }
+                  if (sig == lastSignature)
+                  {
+                      pendingSignature = null;
+                      return false;
+                  }
+                  if (sig != pendingSignature)
+                  {
+                      // Primeira vez que ve essa assinatura: pode ser
+                      // escrita no meio (instalando/copiando). Espera
+                      // a proxima varredura confirmar igual.
+                      pendingSignature = sig;
+                      mobile.MobileDiag.mark('mods mudanca aguardando estabilizar estado=' + stateName());
+                      return false;
+                  }
+                  pendingSignature = null;
+                  lastSignature = sig;
+                  if (downloading())
+                  {
+                      mobile.MobileDiag.mark('mods mudaram mas download ativo, adiando');
+                      lastSignature = null;
+                      return false;
+                  }
+                  var state:String = stateName();
+                  mobile.MobileDiag.mark('mods mudaram, recarregando estado=' + state);
+                  try { Paths.clearMobileModCaches(); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods limpar caches ERRO: ' + e); }
+                  Mods.updatedOnState = false;
+                  try { Mods.pushGlobalMods(); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods globais ERRO: ' + e); }
+                  try { WeekData.reloadWeekFiles(false); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods reload weeks ERRO: ' + e); }
+                  mobile.MobileDiag.mark('mods recarregados ok estado=' + stateName());
+                  // Reconstruir so a tela que ja estava aberta, sem
+                  // substate por cima e nunca o downloader (baixou,
+                  // continua no jogo onde esta).
+                  try
+                  {
+                      if (FlxG.state != null && FlxG.state.subState == null && stateName() == state)
+                      {
+                          if (state.indexOf('FreeplayState') >= 0)
+                              FlxG.switchState(() -> new states.FreeplayState());
+                          else if (state.indexOf('SkinsState') >= 0)
+                              FlxG.switchState(() -> new online.states.SkinsState());
+                      }
+                  }
+                  catch (e:Dynamic)
+                  {
+                      mobile.MobileDiag.mark('mods reconstruir tela ERRO: ' + e);
+                  }
+                  return true;
+              }
+          }
+          """)
+          print('v56 ok source/mobile/MobileModsRefresh.hx')
+
+          patch('source/backend/MusicBeatState.hx', [
+              ("\toverride public function onFocus():Void\n\t{\n\t\tsuper.onFocus();\n\t\t#if MODS_ALLOWED mobile.MobileModsRefresh.checkNow(); #end\n\t}",
+               "\toverride public function onFocus():Void\n\t{\n\t\tsuper.onFocus();\n\t\t#if MODS_ALLOWED mobile.MobileModsRefresh.noteResume(); #end\n\t}\n\n\toverride public function onFocusLost():Void\n\t{\n\t\tsuper.onFocusLost();\n\t\tmobile.MobileDiag.mark('foco saiu estado=' + Type.getClassName(Type.getClass(this)));\n\t}"),
+          ])
+
+          patch('source/mobile/TouchNav.hx', [
+              ('\t\tstage.addEventListener(Event.DEACTIVATE, function(_) mobile.MobileDiag.mark("foco saiu"));',
+               '\t\tstage.addEventListener(Event.DEACTIVATE, function(_) { mobile.MobileDiag.mark("foco saiu toque"); for (code in held.keys()) { for (id in idsForCode(code)) mobile.MobileInput.set(id, false); stage.dispatchEvent(new KeyboardEvent(KeyboardEvent.KEY_UP, true, false, 0, code)); } held.clear(); curLayout = "?"; });'),
+          ])
+
+          patch('source/online/mods/ModDownloader.hx', [
+              ("\t\t\tclient.close();",
+               "\t\t\ttry { client.close(); } catch (e:Dynamic) { mobile.MobileDiag.mark('download fechar cliente ERRO: ' + e); }"),
+              ("\t\t\telse {\n\t\t\t\tstatus = INSTALLING;\n\t\t\t\tOnlineMods.installMod(downloadPath, url, gbMod, onSuccess);\n\t\t\t\tstatus = FINISHED;\n\t\t\t}\n\n\t\t\tdelete();",
+               "\t\t\telse {\n\t\t\t\tstatus = INSTALLING;\n\t\t\t\tmobile.MobileDiag.mark('download instalando inicio');\n\t\t\t\ttry { OnlineMods.installMod(downloadPath, url, gbMod, onSuccess); mobile.MobileDiag.mark('download instalando fim ok'); }\n\t\t\t\tcatch (e:Dynamic) { mobile.MobileDiag.mark('download ERRO instalar: ' + e); Waiter.putPersist(() -> { Alert.alert('Installation failed!', ShitUtil.prettyError(e)); }); }\n\t\t\t\tstatus = FINISHED;\n\t\t\t}\n\n\t\t\ttry { delete(); } catch (e:Dynamic) { mobile.MobileDiag.mark('download ERRO limpar: ' + e); }\n\t\t\tmobile.MobileDiag.mark('download fim, jogo continua');"),
+              ("\tfunction delete() {\n\t\tdownloaders.remove(this);\n\t\tif (alert != null)\n\t\t\talert.destroy();",
+               "\tfunction delete() {\n\t\tdownloaders.remove(this);\n\t\tif (alert != null)\n\t\t\ttry { alert.destroy(); } catch (e:Dynamic) { mobile.MobileDiag.mark('download ERRO alerta: ' + e); }"),
+          ])
+
+          patch('source/online/mods/OnlineMods.hx', [
+              ("\t\tWaiter.putPersist(() -> {\n\t\t\tif (!PlayState.redditMod)\n\t\t\t\tAlert.alert(\"Mod Installation Successful!\", \"Downloaded mod: \" + modName + \"\\nFrom: \" + (modLink == null ? \"Local Storage\" : modLink));",
+               "\t\tWaiter.putPersist(() -> {\n\t\t\tmobile.MobileDiag.mark('download sucesso mod=' + modName + ' estado=' + Type.getClassName(Type.getClass(FlxG.state)));\n\t\t\ttry {\n\t\t\t\tif (!PlayState.redditMod)\n\t\t\t\t\tAlert.alert(\"Mod Installation Successful!\", \"Downloaded mod: \" + modName + \"\\nFrom: \" + (modLink == null ? \"Local Storage\" : modLink));\n\t\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('download ERRO alerta sucesso: ' + e); }"),
+              ("\t\t\tif (modLink == null && !(FlxG.state is PlayState) && checkMods()) {\n\t\t\t\tstates.TitleState.playFreakyMusic();\n\t\t\t}",
+               "\t\t\ttry {\n\t\t\t\tif (modLink == null && !(FlxG.state is PlayState) && checkMods()) {\n\t\t\t\t\tstates.TitleState.playFreakyMusic();\n\t\t\t\t}\n\t\t\t} catch (e:Dynamic) { mobile.MobileDiag.mark('download ERRO checkMods: ' + e); }\n\t\t\tmobile.MobileDiag.mark('download sucesso fim, continua no jogo');"),
+          ])
+
+          patch('source/online/gui/DownloadAlert.hx', [
+              ("\t\tfor (alert in instances) {",
+               "\t\tfor (alert in instances.copy()) {\n\t\t\tif (alert == null || alert.bg == null || alert.text == null || alert.bar == null || alert.cancelBg == null || alert.cancelText == null)\n\t\t\t\tcontinue;"),
+              ("\tpublic function destroy() {\n\t\tDownloadAlerts.instances.remove(this);\n\t\tWaiter.putPersist(() -> {\n\t\t\tbg = null;\n\t\t\ttext = null;\n\t\t\tDownloadAlerts.instance.removeChild(this);\n\t\t});\n\t}",
+               "\tpublic function destroy() {\n\t\tDownloadAlerts.instances.remove(this);\n\t\tWaiter.putPersist(() -> {\n\t\t\ttry {\n\t\t\t\tif (DownloadAlerts.instance != null && parent == DownloadAlerts.instance)\n\t\t\t\t\tDownloadAlerts.instance.removeChild(this);\n\t\t\t} catch (e:Dynamic) {}\n\t\t\tbg = null;\n\t\t\ttext = null;\n\t\t\tbar = null;\n\t\t\tcancelBg = null;\n\t\t\tcancelText = null;\n\t\t});\n\t}"),
+          ])
+
+          patch('source/states/FreeplayState.hx', [
+              ("\tvar searchInputWait:Bool = false;",
+               "\tvar searchInputWait:Bool = false;\n\tvar kbWasSearchWait:Bool = false;"),
+              ("\toverride function update(elapsed:Float)\n\t{\n\t\tsuper.update(elapsed);\n\n\t\tConductor.songPosition = FlxG.sound.music.time;",
+               "\toverride function update(elapsed:Float)\n\t{\n\t\tsuper.update(elapsed);\n\n\t\tif (searchInputWait != kbWasSearchWait) { kbWasSearchWait = searchInputWait; try { lime.app.Application.current.window.textInputEnabled = searchInputWait; } catch (e:Dynamic) {} mobile.MobileDiag.mark(searchInputWait ? 'teclado abriu busca freeplay' : 'teclado fechou busca freeplay'); }\n\t\telse if (searchInputWait) { try { if (!lime.app.Application.current.window.textInputEnabled) lime.app.Application.current.window.textInputEnabled = true; } catch (e:Dynamic) {} }\n\n\t\tConductor.songPosition = FlxG.sound.music.time;"),
+              ("\toverride function destroy() {\n\t\tsuper.destroy();\n\n\t\tFlxG.cameras.remove(itemsCamera);",
+               "\toverride function destroy() {\n\t\ttry { lime.app.Application.current.window.textInputEnabled = false; } catch (e:Dynamic) {}\n\t\tsuper.destroy();\n\n\t\tFlxG.cameras.remove(itemsCamera);"),
+              ("\t\tvar key = e.keyCode;\n\n\t\tif (e.charCode == 0) { // non-printable characters crash String.fromCharCode\n\t\t\treturn;\n\t\t}\n",
+               "\t\tvar key = e.keyCode;\n"),
+              ("\t\tvar newText:String = String.fromCharCode(e.charCode);",
+               "\t\tif (e.charCode == 0) return;\n\n\t\tvar newText:String = String.fromCharCode(e.charCode);"),
+          ])
+          print('v56 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3402,4 +3729,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk49 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk50 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
