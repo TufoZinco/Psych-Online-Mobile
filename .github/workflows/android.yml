@@ -3676,6 +3676,50 @@ jobs:
           ])
           print('v56 patches ok')
           PY
+      - name: Ajustes mobile v57
+        run: |
+          cd game
+          python3 <<'PY'
+          # v57 (Kauan 24/12): cutscene offline ok, online
+          # nenhuma. A v54-56 ja segurava o startCallback ate
+          # o startSong, mas a cutscene nem era registrada:
+          # entrar na sala forca PlayState.isStoryMode=false
+          # (GameClient/OnlineState) e palco/script so registra
+          # cutscene com isStoryMode && !seenCutscene (BaseStage,
+          # FunkinLua, stages base e mods). Sem registro, o
+          # startCallback pendente era so o startCountdown.
+          # Correcao sem virar story de verdade (progressao de
+          # week/playlist continua fora): palco e Lua enxergam
+          # isStoryMode=true dentro de sala online, objetos de
+          # palco com filtro STORY_MODE aparecem online, e
+          # seenCutscene reseta ao entrar em cada musica da
+          # sala (antes vazava de uma musica pra outra).
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v57 ok', path)
+
+          patch('source/backend/BaseStage.hx', [
+              ("inline private function get_isStoryMode() return PlayState.isStoryMode;",
+               "inline private function get_isStoryMode() return PlayState.isStoryMode || (online.GameClient.isConnected() && online.GameClient.room != null);"),
+          ])
+          patch('source/psychlua/FunkinLua.hx', [
+              ("set('isStoryMode', PlayState.isStoryMode);",
+               "set('isStoryMode', PlayState.isStoryMode || (GameClient.isConnected() && GameClient.room != null));"),
+          ])
+          patch('source/backend/StageData.hx', [
+              ("\t\tif((filters & STORY_MODE) == STORY_MODE)\n\t\t\tif(!PlayState.isStoryMode) return false;",
+               "\t\tif((filters & STORY_MODE) == STORY_MODE)\n\t\t\tif(!PlayState.isStoryMode && !(online.GameClient.isConnected() && online.GameClient.room != null)) return false;"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ("\t\t// for lua\n\t\tinstance = this;\n",
+               "\t\t// for lua\n\t\tinstance = this;\n\t\tif (GameClient.isConnected() && GameClient.room != null) { seenCutscene = false; mobile.MobileDiag.mark('online cutscene seenCutscene resetado'); }\n"),
+          ])
+          print('v57 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3729,4 +3773,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk50 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk51 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
