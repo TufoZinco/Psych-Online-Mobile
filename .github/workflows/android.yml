@@ -3720,6 +3720,66 @@ jobs:
           ])
           print('v57 patches ok')
           PY
+      - name: Ajustes mobile v58
+        run: |
+          cd game
+          python3 <<'PY'
+          # v58 (Miguel 24/12): cutscene de script Lua nao
+          # funciona no APK, online E offline, principalmente
+          # QT Playable (mod runsGlobally) em musica de outro
+          # mod (video: Sarvente jointly-hard, QT equipada,
+          # vai direto pro countdown).
+          # Causa: o pulo da v32 continua ativo. Na carga dos
+          # scripts globais, se a musica e de um mod
+          # (currentModDirectory nao vazio), todo .lua fora de
+          # mods/<mod atual>/ e mods/scripts/ era pulado --
+          # exatamente os scripts de mod global
+          # (directoriesWithFile traz globais + mods/scripts/
+          # + mod atual). Sem qt-mecanicas.lua carregado nao
+          # ha onStartCountdown/onMessageStartSong/
+          # onCountdownStarted, logo sem cutscene nem danca,
+          # em sala e no freeplay de musica de mod. Musica
+          # base (sem mod atual) escapava do pulo.
+          # O pulo nasceu na era LuaJIT (crash nativo ao
+          # carregar script global). Hoje e Luau interpretado
+          # e o construtor do FunkinLua ja tem try/catch por
+          # etapa (v32): script quebrado vira closed/lua=null
+          # sem fechar o app. Entao volta o comportamento do
+          # Psych (global roda sempre), com try/catch extra
+          # por script pra um global quebrado nao derrubar a
+          # musica dos outros.
+          # Rastro com 'mods' no texto: o filtro do
+          # MobileDiag so grava linhas com palavra-chave, e o
+          # mark antigo do pulo ('luau global outro mod
+          # pulado') nem aparecia no breadcrumb.
+          def patch(path, pairs):
+              s = open(path).read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              open(path, 'w').write(s)
+              print('v58 ok', path)
+
+          patch('source/states/PlayState.hx', [
+              ("\t\t\t\t\tif(file.toLowerCase().endsWith('.lua')) {\n"
+               "\t\t\t\t\t\tvar curMod:String = Mods.currentModDirectory;\n"
+               "\t\t\t\t\t\tif (curMod != null && curMod.length > 0 && folder.indexOf('mods/' + curMod + '/') == -1 && folder != 'mods/scripts/')\n"
+               "\t\t\t\t\t\t\tmobile.MobileDiag.mark('luau global outro mod pulado: ' + folder + file);\n"
+               "\t\t\t\t\t\telse new FunkinLua(folder + file);\n"
+               "\t\t\t\t\t}",
+               "\t\t\t\t\tif(file.toLowerCase().endsWith('.lua')) {\n"
+               "\t\t\t\t\t\tmobile.MobileDiag.mark('mods cutscene script global carregando: ' + folder + file + ' modAtual=' + Mods.currentModDirectory);\n"
+               "\t\t\t\t\t\ttry { new FunkinLua(folder + file); } catch (e:Dynamic) { mobile.MobileDiag.mark('mods cutscene script global ERRO: ' + folder + file + ' ' + e); }\n"
+               "\t\t\t\t\t}"),
+              # decisao da cutscene no rastro: ret Function_Stop
+              # = algum script segurou a contagem (cutscene
+              # offline); ret Continue com scripts=0 = script
+              # nao carregou
+              ("\t\tinCutscene = false;\n\t\tvar ret:Dynamic = callOnScripts('onStartCountdown', null, true);\n\t\tif(ret != FunkinLua.Function_Stop) {",
+               "\t\tinCutscene = false;\n\t\tvar ret:Dynamic = callOnScripts('onStartCountdown', null, true);\n\t\tmobile.MobileDiag.mark('mods cutscene onStartCountdown ret=' + ret + ' scripts=' + luaArray.length + ' story=' + isStoryMode + ' seen=' + seenCutscene);\n\t\tif(ret != FunkinLua.Function_Stop) {"),
+          ])
+          print('v58 patches ok')
+          PY
       - name: Configurar Android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" > /dev/null
@@ -3773,4 +3833,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk51 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk52 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
