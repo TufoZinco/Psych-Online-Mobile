@@ -3780,7 +3780,7 @@ jobs:
           ])
           print('v58 patches ok')
           PY
-      - name: Ajustes mobile v61
+      - name: Ajustes mobile v62
         run: |
           cd game
           python3 <<'PY'
@@ -3846,7 +3846,7 @@ jobs:
               ('var curLayout:String = "?";',
                'var curLayout:String = "?";\n\tvar pendingKey:String = "";\n\tvar pendingSince:Float = 0;'),
               ("\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tcurLayout = key;\n\t\t\tbuild(key);\n\t\t}",
-               "\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tif (key != pendingKey) { pendingKey = key; pendingSince = Date.now().getTime(); if (curLayout != 'none') { curLayout = 'none'; build('none'); } }\n\t\t\telse if (Date.now().getTime() - pendingSince >= 350) { curLayout = key; pendingKey = ''; build(key); }\n\t\t}"),
+               "\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tif (key != pendingKey) { pendingKey = key; pendingSince = Date.now().getTime(); }\n\t\t\telse if (Date.now().getTime() - pendingSince >= 350) { curLayout = key; pendingKey = ''; build(key); }\n\t\t}"),
           ])
           patch('source/states/editors/EditorPlayState.hx', [
               ("var sicks:Int = ratingsData[0].hits;\n\t\tvar goods:Int = ratingsData[1].hits;\n\t\tvar bads:Int = ratingsData[2].hits;\n\t\tvar shits:Int = ratingsData[3].hits;",
@@ -3909,4 +3909,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk55 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk56 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
