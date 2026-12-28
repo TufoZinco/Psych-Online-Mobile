@@ -3780,14 +3780,14 @@ jobs:
           ])
           print('v58 patches ok')
           PY
-      - name: Ajustes mobile v60
+      - name: Ajustes mobile v61
         run: |
           cd game
           python3 <<'PY'
-          # v60: julgamento Crazy acima do Sick.
+          # v61: julgamento Crazy acima do Sick.
           # Imagem CRAZY!! do NovaFlare Engine (Apache 2.0,
           # github.com/NovaFlare-Engine-Concentration).
-          # Janela 20ms (Sick 45, Good 90, Bad 135), 400 pts,
+          # Janela 25ms (Sick 45, Good 90, Bad 135), 450 pts, vida igual Sick +20%,
           # accuracy igual Sick (ratingMod 1). Online manda
           # 'sick' pro servidor nao quebrar contagem de la;
           # local conta junto com Sick, sem contagem separada.
@@ -3800,15 +3800,17 @@ jobs:
               open(path, 'w').write(s)
               print('v60 ok', path)
           patch('source/backend/Rating.hx', [
-              ('case "sickWindow":', 'case "crazyWindow":\n\t\t\t\t\tthis.hitWindow = 20;\n\t\t\t\tcase "sickWindow":'),
+              ('case "sickWindow":', 'case "crazyWindow":\n\t\t\t\t\tthis.hitWindow = 25;\n\t\t\t\tcase "sickWindow":'),
               ("var ratingsData:Array<Rating> = [new Rating('sick')]; //highest rating goes first",
-               "var crazy:Rating = new Rating('crazy');\n\t\tcrazy.ratingMod = 1;\n\t\tcrazy.score = 400;\n\t\tcrazy.noteSplash = true;\n\t\tvar ratingsData:Array<Rating> = [crazy, new Rating('sick')]; //highest rating goes first"),
+               "var crazy:Rating = new Rating('crazy');\n\t\tcrazy.ratingMod = 1;\n\t\tcrazy.score = 450;\n\t\tcrazy.noteSplash = true;\n\t\tvar ratingsData:Array<Rating> = [crazy, new Rating('sick')]; //highest rating goes first"),
           ])
           patch('source/states/PlayState.hx', [
               ("static var COLOR_SICK:FlxColor = 0x6CFD8E;",
                "static var COLOR_CRAZY:FlxColor = 0xFF50DC;\n\tstatic var COLOR_SICK:FlxColor = 0x6CFD8E;"),
               ('\t\t\tcase "sick":\n\t\t\t\tsongSicks++;',
-               '\t\t\tcase "crazy":\n\t\t\t\tsongSicks++;\n\t\t\tcase "sick":\n\t\t\t\tsongSicks++;'),
+               '\t\t\tcase "crazy":\n\t\t\t\tsongSicks++; songCrazies++;\n\t\t\tcase "sick":\n\t\t\t\tsongSicks++;'),
+              ('case "sick":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);',
+               'case "crazy":\n\t\t\t\t\taddHealth((note.hitHealth * 1.2) * healthGain);\n\t\t\t\tcase "sick":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);'),
               ('GameClient.send("addHitJudge", note.rating);',
                'GameClient.send("addHitJudge", note.rating == "crazy" ? "sick" : note.rating);'),
               ("var sicks:Int = ratingsData[0].hits;\n\t\tvar goods:Int = ratingsData[1].hits;\n\t\tvar bads:Int = ratingsData[2].hits;\n\t\tvar shits:Int = ratingsData[3].hits;",
@@ -3827,6 +3829,24 @@ jobs:
           patch('source/online/GameClient.hx', [
               ("(player.goods * ratingsData[1].ratingMod) + \n\t\t\t(player.bads * ratingsData[2].ratingMod) +\n\t\t\t(player.shits * ratingsData[3].ratingMod)",
                "(player.goods * ratingsData[2].ratingMod) + \n\t\t\t(player.bads * ratingsData[3].ratingMod) +\n\t\t\t(player.shits * ratingsData[4].ratingMod)"),
+          ])
+          patch('source/states/PlayState.hx', [
+              ('public var songSicks(default, null):Int = 0;',
+               'public var songSicks(default, null):Int = 0;\n\tpublic var songCrazies(default, null):Int = 0;'),
+              ('sicks: songSicks,', 'sicks: songSicks,\n\t\t\t\t\tcrazies: songCrazies,'),
+          ])
+          patch('source/online/states/ResultsSoloState.hx', [
+              ('var ?sicks:Int;', 'var ?sicks:Int;\n\tvar ?crazies:Int;'),
+              ('var sicks = new TallieNumbers(208, 270, data.sicks, 0x2DE356);',
+               'var sicks = new TallieNumbers(208, 270, data.sicks, 0x2DE356);\n\t\tvar crazies = new TallieNumbers(340, 270, data.crazies ?? 0, 0xFF50DC);\n\t\tcrazies.visible = false;\n\t\tadd(crazies);'),
+              ('sicks.visible = true;', 'sicks.visible = true;\n\t\t\tcrazies.visible = true;'),
+          ])
+          # pads so aparecem depois da tela assentar (sem pad em loading/transicao)
+          patch('source/mobile/TouchNav.hx', [
+              ('var curLayout:String = "?";',
+               'var curLayout:String = "?";\n\tvar pendingKey:String = "";\n\tvar pendingSince:Float = 0;'),
+              ("\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tcurLayout = key;\n\t\t\tbuild(key);\n\t\t}",
+               "\t\tlastState = FlxG.state;\n\t\tlastSub = FlxG.state != null ? FlxG.state.subState : null;\n\t\tif (key != curLayout)\n\t\t{\n\t\t\tif (key != pendingKey) { pendingKey = key; pendingSince = Date.now().getTime(); if (curLayout != 'none') { curLayout = 'none'; build('none'); } }\n\t\t\telse if (Date.now().getTime() - pendingSince >= 350) { curLayout = key; pendingKey = ''; build(key); }\n\t\t}"),
           ])
           patch('source/states/editors/EditorPlayState.hx', [
               ("var sicks:Int = ratingsData[0].hits;\n\t\tvar goods:Int = ratingsData[1].hits;\n\t\tvar bads:Int = ratingsData[2].hits;\n\t\tvar shits:Int = ratingsData[3].hits;",
@@ -3889,4 +3909,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk54 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk55 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
