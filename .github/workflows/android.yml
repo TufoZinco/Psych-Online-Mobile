@@ -8,7 +8,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Baixar Psych Online 0.14.9
-        run: git clone --depth 1 https://github.com/Snirozu/Funkin-Psych-Online.git game
+        # v64: fixa o commit conhecido bom 910f542 (main de 28/12, com hmm.json).
+        # A main atual (73fc736, 29/12) removeu o hmm.json e quebra o hmm install.
+        run: |
+          mkdir game
+          cd game
+          git init -q
+          git remote add origin https://github.com/Snirozu/Funkin-Psych-Online.git
+          git fetch -q --depth 1 origin 910f542bb2882c0c45b017a8822266ccde175dbf
+          git checkout -q FETCH_HEAD
+          test -f hmm.json && echo hmm.json ok
       - name: Cache da compilacao
         uses: actions/cache@v4
         with:
@@ -3780,11 +3789,11 @@ jobs:
           ])
           print('v58 patches ok')
           PY
-      - name: Ajustes mobile v63
+      - name: Ajustes mobile v64
         run: |
           cd game
           python3 <<'PY'
-          # v63: julgamento Crazy acima do Sick, justo online.
+          # v64: julgamento Crazy acima do Sick, justo online.
           # Imagem CRAZY!! do NovaFlare Engine (Apache 2.0,
           # github.com/NovaFlare-Engine-Concentration).
           # Janela 25ms (Sick 45, Good 90, Bad 135), 350 pts igual Sick, vida igual Sick,
@@ -3909,4 +3918,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk57 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk58 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
