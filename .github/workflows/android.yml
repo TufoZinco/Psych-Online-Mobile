@@ -3780,14 +3780,14 @@ jobs:
           ])
           print('v58 patches ok')
           PY
-      - name: Ajustes mobile v62
+      - name: Ajustes mobile v63
         run: |
           cd game
           python3 <<'PY'
-          # v61: julgamento Crazy acima do Sick.
+          # v63: julgamento Crazy acima do Sick, justo online.
           # Imagem CRAZY!! do NovaFlare Engine (Apache 2.0,
           # github.com/NovaFlare-Engine-Concentration).
-          # Janela 25ms (Sick 45, Good 90, Bad 135), 450 pts, vida igual Sick +20%,
+          # Janela 25ms (Sick 45, Good 90, Bad 135), 350 pts igual Sick, vida igual Sick,
           # accuracy igual Sick (ratingMod 1). Online manda
           # 'sick' pro servidor nao quebrar contagem de la;
           # local conta junto com Sick, sem contagem separada.
@@ -3802,7 +3802,7 @@ jobs:
           patch('source/backend/Rating.hx', [
               ('case "sickWindow":', 'case "crazyWindow":\n\t\t\t\t\tthis.hitWindow = 25;\n\t\t\t\tcase "sickWindow":'),
               ("var ratingsData:Array<Rating> = [new Rating('sick')]; //highest rating goes first",
-               "var crazy:Rating = new Rating('crazy');\n\t\tcrazy.ratingMod = 1;\n\t\tcrazy.score = 450;\n\t\tcrazy.noteSplash = true;\n\t\tvar ratingsData:Array<Rating> = [crazy, new Rating('sick')]; //highest rating goes first"),
+               "var crazy:Rating = new Rating('crazy');\n\t\tcrazy.ratingMod = 1;\n\t\tcrazy.score = 350;\n\t\tcrazy.noteSplash = true;\n\t\tvar ratingsData:Array<Rating> = [crazy, new Rating('sick')]; //highest rating goes first"),
           ])
           patch('source/states/PlayState.hx', [
               ("static var COLOR_SICK:FlxColor = 0x6CFD8E;",
@@ -3810,7 +3810,7 @@ jobs:
               ('\t\t\tcase "sick":\n\t\t\t\tsongSicks++;',
                '\t\t\tcase "crazy":\n\t\t\t\tsongSicks++; songCrazies++;\n\t\t\tcase "sick":\n\t\t\t\tsongSicks++;'),
               ('case "sick":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);',
-               'case "crazy":\n\t\t\t\t\taddHealth((note.hitHealth * 1.2) * healthGain);\n\t\t\t\tcase "sick":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);'),
+               'case "crazy":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);\n\t\t\t\tcase "sick":\n\t\t\t\t\taddHealth(note.hitHealth * healthGain);'),
               ('GameClient.send("addHitJudge", note.rating);',
                'GameClient.send("addHitJudge", note.rating == "crazy" ? "sick" : note.rating);'),
               ("var sicks:Int = ratingsData[0].hits;\n\t\tvar goods:Int = ratingsData[1].hits;\n\t\tvar bads:Int = ratingsData[2].hits;\n\t\tvar shits:Int = ratingsData[3].hits;",
@@ -3909,4 +3909,4 @@ jobs:
       - name: Publicar APK direto
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create teste-apk56 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
+        run: gh release create teste-apk57 $(find game/export -name "*.apk" | head -1) --repo $GITHUB_REPOSITORY --title Teste --notes APK
